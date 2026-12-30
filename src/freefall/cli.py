@@ -2000,6 +2000,9 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--yes", action="store_true", help="with --live: do not ask before starting")
     pl.add_argument("--no-tap", action="store_true", help="no input monitor (dry run only: Esc twice is off)")
     pl.add_argument("--no-log", action="store_true", help="do not write a play-*.jsonl log of the decisions")
+    pl.add_argument(
+        "--save-frames", metavar="DIR", help="also write every frame the decider saw to DIR (to tune a profile)"
+    )
     pl.set_defaults(func=cmd_play)
 
     b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")

@@ -143,6 +143,9 @@ action wait: wait 100
     p = play.parse_auto(reply)
     assert p.goal.startswith("Move the claw") and p.hint.startswith("Drop only")
     assert p.area == (180, 120, 820, 930) and p.interval_ms == 400
+    # The area is written in pixels of the screenshot the planner saw.
+    assert play.parse_auto(reply.replace("180 120 820 930", "17 113 716 522"), (1024, 619)).area == (17, 183, 699, 843)
+    assert play.parse_auto(reply.replace("180 120 820 930", "0 0 1024 619"), (1024, 619)).area is None
     assert {n: a.text for n, a in p.actions.items()} == {
         "left": "press left",
         "right": "press right",
@@ -207,7 +210,24 @@ def test_mss_grabs_the_rectangle_itself():
     frame = g.grab()
     region = backend.asked[0][0]
     assert (region.x, region.y, region.width_pt, region.height_pt) == (10, 20, 400, 300)
-    assert (frame.width, frame.height) == (400, 300)
+    assert (frame.width, frame.height) == (512, 384)  # scaled to the size the decider gets
+
+
+@pytest.mark.parametrize(
+    "size, fitted",
+    [
+        ((800, 600), (512, 384)),
+        ((3000, 2000), (512, 341)),
+        ((300, 900), (256, 512)),  # tall: the short edge is never under MIN_EDGE
+        ((2014, 712), (512, 256)),  # a wide strip: black bars above and below (Jev refused 512 x 181)
+        ((2000, 200), (512, 256)),
+        ((100, 100), (512, 512)),
+    ],
+)
+def test_a_frame_has_a_shape_the_decision_model_takes(size, fitted):
+    out = play.fit_frame(Image.new("RGB", size, "white"), 512)
+    assert out.size == fitted
+    assert min(out.size) >= play.MIN_EDGE and max(out.size) / min(out.size) <= play.MAX_SHAPE
 
 
 def test_an_area_off_the_screen_is_an_error():

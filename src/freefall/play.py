@@ -54,6 +54,12 @@ ALLOWED_VERBS = frozenset({"press", "hold", "release", "click", "double", "drag"
 REFUSED_KEYS = frozenset({"cmd", "rightcmd", "control", "rightcontrol", "option", "rightoption", "fn"})
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 MAX_FAILURES = 5  # decisions failing in a row before the loop gives up
+# A decision model refuses a frame that is too thin (Jev answered "Invalid
+# image dimensions" to 512 x 181), so a frame is at least this on its short
+# edge and no longer than MAX_SHAPE times it: a wide or tall strip of a game
+# is scaled up, then padded with black.
+MIN_EDGE = 256
+MAX_SHAPE = 2.0
 # How long `press <key>` holds the key here. The planner's press is down and up
 # at once, which a game that reads the keyboard once a frame can miss.
 TAP_MS = 60
@@ -274,10 +280,44 @@ def window_rect(win: int) -> Rect | None:
     return None
 
 
+def fit_frame(img, max_edge: int):
+    """`img` at the size a decision model takes: its long edge near
+    `max_edge`, its short edge at least MIN_EDGE, never more than MAX_SHAPE
+    times longer than it is short (black bars make up the rest)."""
+    from PIL import Image
+
+    w, h = img.size
+    long, short = max(w, h), max(min(w, h), 1)
+    if long / short > MAX_SHAPE:
+        scale = max(max_edge, MIN_EDGE * MAX_SHAPE) / long  # bars fill the short edge below
+    else:
+        scale = max(max_edge / long, MIN_EDGE / short)
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    if size != (w, h):
+        img = img.resize(size, Image.BILINEAR)
+        w, h = size
+    short = max(MIN_EDGE, round(max(w, h) / MAX_SHAPE))
+    if min(w, h) >= short:
+        return img
+    canvas = Image.new("RGB", (max(w, short), max(h, short)), "black")
+    canvas.paste(img, ((canvas.width - w) // 2, (canvas.height - h) // 2))
+    return canvas
+
+
 class Grabber:
     """Frames of one rectangle of the screen, small enough to decide on fast."""
 
-    def __init__(self, backend, rect: Rect, clock, *, max_edge: int = 512, jpeg_quality: int = 60, displays=None):
+    def __init__(
+        self,
+        backend,
+        rect: Rect,
+        clock,
+        *,
+        max_edge: int = 512,
+        jpeg_quality: int = 60,
+        displays=None,
+        keep: str | Path | None = None,
+    ):
         from .capture.displays import display_at, list_displays
 
         self.backend = backend
@@ -294,13 +334,17 @@ class Grabber:
             self.display.display_id, rect.x, rect.y, rect.w, rect.h, self.display.scale, self.display.is_main
         )
         self.seq = 0
+        # --save-frames: every frame is also written here, to see what the decider saw.
+        self.keep = Path(keep) if keep else None
+        if self.keep is not None:
+            self.keep.mkdir(parents=True, exist_ok=True)
 
     def grab(self) -> Frame:
-        from .capture.gate import downscale, encode_jpeg
+        from .capture.gate import encode_jpeg
 
         t = self.clock.now()
         if getattr(self.backend, "name", "") == "mss":
-            img = self.backend.grab(self.region, self.max_edge)  # mss grabs a rectangle directly
+            img = fit_frame(self.backend.grab(self.region, self.max_edge), self.max_edge)  # mss grabs a rectangle
         else:
             d = self.display
             # The whole display, scaled so the game area's long edge comes out near max_edge.
@@ -316,9 +360,12 @@ class Grabber:
             )
             if box[2] - box[0] < 8 or box[3] - box[1] < 8:
                 raise ProfileError("the game area is off the screen")
-            img = downscale(full.crop(box), self.max_edge)
+            img = fit_frame(full.crop(box), self.max_edge)
         self.seq += 1
-        return Frame(encode_jpeg(img, self.jpeg_quality), img.width, img.height, t, seq=self.seq, display=self.region)
+        jpeg = encode_jpeg(img, self.jpeg_quality)
+        if self.keep is not None:
+            (self.keep / f"{self.seq:05d}.jpg").write_bytes(jpeg)
+        return Frame(jpeg, img.width, img.height, t, seq=self.seq, display=self.region)
 
     def grid_frame(self) -> Frame:
         """What a profile's pointer lines are mapped with: the 0..1000 grid over the area."""
@@ -337,7 +384,7 @@ def question(profile: Profile):
         f"Goal: {profile.goal} "
         + (f"{profile.hint} " if profile.hint else "")
         + f"Pick the one action to take at this moment. Actions: {listed}. "
-        f"Pick {NOTHING} when no action helps yet."
+        f"Act whenever an action fits what the frame shows; pick {NOTHING} only when none does."
     )
     return Question("action", "choice", text, options=list(profile.actions))
 
@@ -419,6 +466,8 @@ async def play(
             try:
                 frame = await asyncio.to_thread(grabber.grab)
                 grabbed = monotonic()
+                if not in_front():
+                    continue  # another window came in front while grabbing: its picture is not sent
                 answers = await decider.decide(
                     [q], text="Recent actions, oldest first: " + (", ".join(recent) or "none"), images=[frame]
                 )
@@ -488,18 +537,20 @@ interval_ms: <milliseconds between decisions, 150 to 1000>
 action <name>: <command lines separated by ;>
 
 Rules:
-- area is the game itself inside the screenshot, on a grid where the screenshot is 0..{GRID} wide and 0..{GRID} high. Leave browser bars, page text and ads out.
+- area is the game itself inside the screenshot, in pixels of the screenshot (its size is given with it). Leave browser bars, page text and ads out.
 - 2 to 8 actions. Names are short lowercase words (left, right, jump, drop, fire).
 - Command lines: press <key> | hold <key> | release <key> | click X Y | double X Y | drag X1 Y1 X2 Y2 | move X Y | wait MS
 - Keys: left right up down space return tab escape, letters a-z, digits 0-9, shift. Never cmd, control, option.
 - X and Y of pointer lines are on a 0..{GRID} grid over the area (not over the screenshot): 500 500 is the middle of the game.
 - An action that moves for a while is: hold right; wait 150; release right
 - The player sees one frame, picks one action, then sees the next frame. An action named {NOTHING} (do nothing) always exists; do not list it.
-- Use the controls the game shows on screen or that this kind of game normally has."""
+- Use the controls the game shows on screen (read its hints, in any language) or that this kind of game normally has.
+- A game played with the mouse or by touch gets pointer actions, not keys. "Hold to aim, let go to act" is one drag per action: drag from where the control starts to one target, so offer a few targets (far left, left, middle, right, far right). "Tap to act" is click X Y."""
 
 
-def parse_auto(text: str) -> Profile:
-    """The profile in the planner's reply to AUTO_SYSTEM."""
+def parse_auto(text: str, size: tuple[int, int] | None = None) -> Profile:
+    """The profile in the planner's reply to AUTO_SYSTEM. `size` is the
+    screenshot's width and height: the reply's area is in its pixels."""
     fields: dict[str, str] = {}
     actions: dict[str, str] = {}
     for raw in text.splitlines():
@@ -511,7 +562,12 @@ def parse_auto(text: str) -> Profile:
     actions.pop(NOTHING, None)
     if not actions:
         raise ProfileError("the model wrote no actions")
-    area = re.findall(r"-?\d+(?:\.\d+)?", fields.get("area", "")) or None
+    area: Any = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", fields.get("area", ""))] or None
+    if area and size and len(area) == 4:
+        w, h = size
+        area = [min(GRID, max(0, v * GRID / edge)) for v, edge in zip(area, (w, h, w, h), strict=True)]
+        if area[2] - area[0] > 0.97 * GRID and area[3] - area[1] > 0.97 * GRID:
+            area = None  # the whole window
     interval = re.search(r"\d+", fields.get("interval_ms", ""))
     return make_profile(
         fields.get("goal", ""),
@@ -524,13 +580,15 @@ def parse_auto(text: str) -> Profile:
 
 async def auto_profile(provider, frame: Frame, *, note: str = "") -> Profile:
     """Ask the planner once for a profile of the game in `frame`."""
-    ask = "Set up this game." + (f" The user says: {note}" if note else "")
+    ask = f"Set up this game. The screenshot is {frame.width} x {frame.height} pixels." + (
+        f" The user says: {note}" if note else ""
+    )
     text = ""
     async for delta in provider.stream(
         [Message("system", AUTO_SYSTEM), Message("user", ask)], images=[frame], max_tokens=500
     ):
         text += delta
-    return parse_auto(text)
+    return parse_auto(text, (frame.width, frame.height))
 
 
 def describe(profile: Profile) -> list[str]:
@@ -651,7 +709,7 @@ async def run_cli(args, cfg, *, out: Callable[[str], None] = print) -> int:
         rect = rect.inside(profile.area)
         app = front.app_name(target[1]) or "the window in front"
         out(f"playing in {app}: {rect.w:.0f} x {rect.h:.0f} at {rect.x:.0f},{rect.y:.0f}, up to {args.seconds:g} s")
-        grabber = Grabber(backend, rect, clock, max_edge=args.max_edge)
+        grabber = Grabber(backend, rect, clock, max_edge=args.max_edge, keep=args.save_frames)
         killswitch = KillSwitch()
         executor = Executor(make_input_backend(live), clock, killswitch, live=live)
         if not args.no_tap:
