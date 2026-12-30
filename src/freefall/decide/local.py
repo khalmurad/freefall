@@ -153,7 +153,21 @@ _RISKY_WORDS = (
     "отправки|отправляю|отправлять|отправляет|отправьте|удаления|удаляю|удалять|удаляет|удалите|оплаты|"
     "оплачиваю|оплатите|покупка|покупки|купите|пароли|пароля|паролем|войдите|отпишитесь|отписка"  # ru
 )
-RISKY_I18N = re.compile(rf"\b({_RISKY_WORDS})\b", re.I)
+# Uzbek, in the three ways it is written: the 2026 Latin alphabet that
+# audio/tinyasr.py transcribes into (ö, ğ, ş, ç), the older Latin one with
+# apostrophes (o', g', sh, ch) and Cyrillic. Stems with any ending, since
+# Uzbek adds its endings to the verb ("yubor", "yuboring", "yuborib").
+_UZ_O = "(?:ö|o['’ʻ‘`])"
+_UZ_SH = "(?:ş|sh)"
+_UZ_CH = "(?:ç|ch)"
+_UZ_RISKY_WORDS = (
+    rf"yubor\w*|j{_UZ_O}nat\w*|{_UZ_O}{_UZ_CH}ir\w*|olib ta{_UZ_SH}la\w*|y{_UZ_O}q qil\w*|tozala\w*|"
+    rf"sotib ol\w*|xarid qil\w*|t{_UZ_O}la\w*|t{_UZ_O}lov\w*|parol\w*|buyurtma ber\w*|pul {_UZ_O}tkaz\w*|"
+    rf"obuna(?:ni|dan) (?:bekor qil|{_UZ_CH}iq)\w*|e['’ʻ‘`]?lon qil\w*|tizimga kir\w*|"  # Latin
+    r"юбор\w*|жўнат\w*|ўчир\w*|олиб ташла\w*|йўқ қил\w*|тозала\w*|сотиб ол\w*|харид қил\w*|тўла\w*|тўлов\w*|"
+    r"парол\w*|буюртма бер\w*|пул ўтказ\w*|обуна(?:ни|дан) (?:бекор қил|чиқ)\w*|эълон қил\w*|тизимга кир\w*"  # Cyrillic
+)
+RISKY_I18N = re.compile(rf"\b({_RISKY_WORDS}|{_UZ_RISKY_WORDS})\b", re.I)
 # Hindi typed in Latin script (Hinglish): send, delete or remove, buy, pay,
 # order and submit, each as the request or the button says it ("bhej do",
 # "hata dein", "kharidein", "bhugtan karein", "order karo"). English verbs
@@ -219,7 +233,13 @@ _IMPERATIVE_WORDS = (
     "abra|pesquise|busque|digite|escreva|mostre|vá para|feche|encontre|"  # pt
     "открой|найди|нажми|напиши|введи|покажи|перейди|закрой"  # ru
 )
-IMPERATIVE_I18N = re.compile(rf"\b({_IMPERATIVE_WORDS})\b", re.I)
+_UZ_IMPERATIVE_WORDS = (
+    rf"o{_UZ_CH}(?:ing)?|yop(?:ing)?|yoz(?:ing)?|qidir(?:ing)?|toping|bos(?:ing)?|k{_UZ_O}rsat(?:ing)?|"
+    rf"kir(?:ing)?|{_UZ_O}t(?:ing)?|i{_UZ_SH}ga tu{_UZ_SH}ir(?:ing)?|tanla(?:ng)?|"  # Latin
+    "оч(?:инг)?|ёп(?:инг)?|ёз(?:инг)?|қидир(?:инг)?|топинг|бос(?:инг)?|кўрсат(?:инг)?|кир(?:инг)?|"
+    "ўт(?:инг)?|ишга тушир(?:инг)?|танла(?:нг)?"  # Cyrillic
+)
+IMPERATIVE_I18N = re.compile(rf"\b({_IMPERATIVE_WORDS}|{_UZ_IMPERATIVE_WORDS})\b", re.I)
 IMPERATIVE_I18N_PLAIN = re.compile(
     "افتح|ابحث|اضغط|انقر|اكتب|اعرض|اذهب|أغلق|"  # ar
     "खोलो|खोलें|खोजो|खोजें|क्लिक|लिखो|लिखें|दिखाओ|दिखाएं|"  # hi

@@ -459,10 +459,30 @@ Speech-to-text (`--stt`) for push to talk: `openai:gpt-4o-mini-transcribe` by de
 | `canary:180m-flash` | 580 MB | English, French, German or Spanish, selected with `stt_language` or your system preference |
 | `whisper:small` | 250 MB | 99 languages, weaker on single words |
 | `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
+| `tinyasr:uz` | 37 MB | Uzbek, about 0.1 s a sentence; its own library, see [Uzbek voice with tinyasr](#uzbek-voice-with-tinyasr) |
 
 In the app, download and pick one in Settings > Voice. From the command line: `freefall speech-model install parakeet:v3`, then `freefall serve --stt parakeet:v3`. The speech engine (ONNX Runtime, about 121 MB) comes with Freefall.dmg; a source install adds it when its Python is 3.12 or 3.13 (`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages later: Settings > Voice only downloads the model. While a model here is in use, your voice stays on this Mac and Live mode stays off. Files come from Hugging Face, pinned to a revision and checked by SHA-256; a copy already downloaded by Handy is reused. After that, transcription is offline. Parakeet and Canary are by NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and onnx-community.
 
 Before downloading or copying a speech model, the installer checks whether the missing files fit on the destination drive. If space is short, it reports the minimum number of bytes to free. Replacing existing files may need additional temporary space.
+
+### Uzbek voice with tinyasr
+
+This fork adds [tinyasr](https://github.com/dkaraush/tinyasr) (Apache-2.0) as a speech model on this computer: a 37 MB Uzbek pack that turns a 3 s sentence into text in about 60 to 100 ms on an Apple M1, with no key and no network. It has its own small Rust library in place of ONNX Runtime, so it needs `git` and `cargo` once to build it:
+
+```bash
+make tinyasr                               # builds the library from a pinned revision (about 15 s)
+freefall speech-model install tinyasr:uz   # downloads the Uzbek pack, each file checked against its SHA-256
+freefall doctor --stt tinyasr:uz           # "audio stays on this device: ready, language Uzbek"
+freefall serve --stt tinyasr:uz            # or pick TinyASR Uzbek in the app: Settings > Voice
+```
+
+| Spec | Writes |
+|---|---|
+| `tinyasr:uz` | Latin, the 2026 alphabet: `Safari brauzerini oç` |
+| `tinyasr:uz-cyrl` | Cyrillic: `Сафари браузерини оч` |
+| `tinyasr:uz-mixed` | Latin, with Russian words kept in Cyrillic |
+
+All three share one download. The planner is told you speak Uzbek without `--stt-language`. Offline, with `--decider local`, Uzbek requests (`oç`, `körsat`, `qidir`, `bosing` ...) count as addressed to Freefall, and the words that send, delete, buy or pay (`yubor`, `öçir`, `sotib ol`, `töla`, `parol` ...) ask first, in all three ways Uzbek is written. Code: `src/freefall/audio/tinyasr.py`, `scripts/build_tinyasr.py`.
 
 To remove a downloaded model, run `freefall speech-model remove <model>`, for example `freefall speech-model remove parakeet:v3`. If Windows says a file is in use, close the program using the model and retry. The command prints `missing` once the model folder is gone.
 
