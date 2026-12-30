@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from freefall.audio import local_speech
+from freefall.audio import local_speech, tinyasr
 from freefall.cli import main
 
 SPEC = "whisper:small"
@@ -32,6 +32,7 @@ def first_of_two_models(folder, monkeypatch):
         path.mkdir(parents=True)
         (path / "model.bin").write_bytes(b"ok")
     monkeypatch.setattr(local_speech, "MODELS", models)
+    monkeypatch.setattr(tinyasr, "SPECS", {})  # the catalog under test is these two
     return local_speech.model_dir("first") / "model.bin"
 
 

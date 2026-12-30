@@ -113,6 +113,11 @@ def _config_from_args(args) -> Config:
         if getattr(args, "stt_language", None) is None:
             raise ConfigError(f"stt_language (check FREEFALL_STT_LANGUAGE or the config file): {exc}") from None
         raise SystemExit(str(exc)) from None
+    from .audio import tinyasr
+
+    # A tinyasr spec names its language, so the planner is told it without --stt-language.
+    if not cfg.stt_language and tinyasr.is_tiny(cfg.stt):
+        cfg.stt_language = tinyasr.spoken_language(cfg.stt)
     if getattr(args, "exclude_app", None):
         cfg.exclude_bundle_ids = list(cfg.exclude_bundle_ids) + list(args.exclude_app)
     _apply_key_envs(cfg, getattr(args, "key_env", None))
@@ -139,6 +144,7 @@ def _key_vendor(spec: str) -> str | None:
         "parakeet",
         "canary",
         "whisper",
+        "tinyasr",  # audio/tinyasr.py
     }:
         return None
     if vendor == "structured":
@@ -829,13 +835,27 @@ def _voice_language_report(cfg: Config) -> tuple[str, str | None] | None:
     return warning, advice + "run freefall speech-model install whisper:small, then use --stt whisper:small."
 
 
+def _tinyasr_problem(spec: str) -> str | None:
+    """Why a tinyasr spec cannot transcribe now, or None."""
+    from .audio import tinyasr
+
+    if not tinyasr.is_tiny(spec):
+        return f"Unknown tinyasr model {spec}. Use one of: {', '.join(tinyasr.SPECS)}"
+    return tinyasr.problem(spec)
+
+
 def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
     """(status line, fix or None) for speech-to-text. Sends no audio."""
-    from .audio import local_speech
+    from .audio import local_speech, tinyasr
     from .audio.stt import LOCAL_VENDOR, language_name, probe_local, safe_url
 
     vendor, _ = split_spec(cfg.stt)
     lang = f", language {language_name(cfg.stt_language) or 'auto'}"
+    if vendor == tinyasr.VENDOR:
+        # tinyasr on this computer: check the library and the pack, nothing is sent.
+        issue = _tinyasr_problem(cfg.stt)
+        status = "ready" if issue is None else "not ready"
+        return f"{cfg.stt}, audio stays on this device: {status}{lang}", issue
     if vendor == "fake":
         return f"{cfg.stt} (scripted, no audio is sent anywhere){lang}", None
     if vendor == "off":
@@ -1608,6 +1628,9 @@ def cmd_run(args) -> int:
         if local_speech.is_local(cfg.stt) and (why := local_speech.problem(cfg.stt)):
             print(f"error: {why}", file=sys.stderr)
             return 2
+        if split_spec(cfg.stt)[0] == "tinyasr" and (why := _tinyasr_problem(cfg.stt)):
+            print(f"error: {why}", file=sys.stderr)
+            return 2
         if cfg.stt_language and (report := _voice_language_report(cfg)) and report[1]:
             print(*report, file=sys.stderr)
     if args.live:
@@ -1983,7 +2006,15 @@ def build_parser() -> argparse.ArgumentParser:
         "model",
         nargs="?",
         default="parakeet:v3",
-        choices=["parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"],
+        choices=[
+            "parakeet:v3",
+            "canary:180m-flash",
+            "whisper:small",
+            "whisper:turbo",
+            "tinyasr:uz",
+            "tinyasr:uz-cyrl",
+            "tinyasr:uz-mixed",
+        ],
     )
     speech.set_defaults(func=cmd_speech_model)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
@@ -2327,6 +2358,13 @@ def cmd_serve(args):
         if why := local_speech.problem(cfg.stt):
             print(f"note: push to talk will not work yet. {why}", flush=True)
         local_speech.preload(cfg.stt)
+    if split_spec(cfg.stt)[0] == "tinyasr":
+        from .audio import tinyasr
+
+        if why := _tinyasr_problem(cfg.stt):
+            print(f"note: push to talk will not work yet. {why}", flush=True)
+        else:
+            tinyasr.preload(cfg.stt)
     if cfg.pointer and cfg.pointer.strip().lower() not in ("off", "none"):
         from .point import PointerError, pointer_url
 
@@ -2392,11 +2430,12 @@ def cmd_speech_model(args):
     import signal
     import threading
 
-    from .audio import local_speech
+    from .audio import local_speech, tinyasr
 
+    tiny = tinyasr.is_tiny(args.model)
     if args.action == "remove":
         try:
-            local_speech.remove(args.model)
+            (tinyasr if tiny else local_speech).remove(args.model)
         except local_speech.LocalSpeechError as exc:
             print(f"error {exc}", flush=True)
             return 1
@@ -2412,6 +2451,9 @@ def cmd_speech_model(args):
             print("needs-runtime", flush=True)
         for spec in local_speech.MODELS:
             print(spec, "ready" if runtime and local_speech.installed(spec) else "missing", flush=True)
+        # tinyasr needs its own library, not the local-stt extra.
+        for spec in tinyasr.SPECS:
+            print(spec, "ready" if tinyasr.problem(spec) is None else "missing", flush=True)
         return 0
     # Cancel in the app is a SIGTERM: exit through the cleanup, which deletes
     # the partial file.
@@ -2426,11 +2468,17 @@ def cmd_speech_model(args):
             print(f"progress {p:.2f}", flush=True)
 
     try:
-        if not local_speech.python_supported():
-            raise local_speech.LocalSpeechError(local_speech.UNSUPPORTED)
-        if not runtime:
-            raise local_speech.LocalSpeechError(local_speech.NO_RUNTIME)
-        local_speech.install(args.model, progress)
+        if tiny:
+            tinyasr.install(args.model, progress)
+            if not tinyasr.library_path().is_file():
+                # The pack is saved; say what is still missing instead of "ready".
+                raise local_speech.LocalSpeechError(tinyasr.NO_LIBRARY)
+        else:
+            if not local_speech.python_supported():
+                raise local_speech.LocalSpeechError(local_speech.UNSUPPORTED)
+            if not runtime:
+                raise local_speech.LocalSpeechError(local_speech.NO_RUNTIME)
+            local_speech.install(args.model, progress)
     except local_speech.LocalSpeechError as exc:
         print(f"error {exc}", flush=True)
         return 1

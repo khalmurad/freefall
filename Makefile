@@ -2,7 +2,7 @@
 PY := .venv/bin/python
 CLI := $(PY) -m freefall.cli
 
-.PHONY: app app-debug app-stable app-adhoc forget-signing brain-only open brain doctor demo dmg dmg-check test test-python test-swift clean help
+.PHONY: tinyasr app app-debug app-stable app-adhoc forget-signing brain-only open brain doctor demo dmg dmg-check test test-python test-swift clean help
 
 help:
 	@echo "make app         Python brain + Freefall.app in one go (scripts/install.sh), signed with a"
@@ -14,6 +14,7 @@ help:
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
+	@echo "make tinyasr     build the tinyasr speech library for --stt tinyasr:uz (needs git and cargo; scripts/build_tinyasr.py)"
 	@echo "make dmg         dist/Freefall.dmg with the brain inside (scripts/build_dmg.sh)"
 	@echo "make dmg-check   mount it and prove the app runs its bundled brain (scripts/check_dmg.sh)"
 	@echo "make bench-speed end of speech to feedback, first action and written answer, offline (scripts/bench_speed.py)"
@@ -59,6 +60,9 @@ brain: $(PY)
 
 doctor: $(PY)
 	$(CLI) doctor
+
+tinyasr: $(PY)
+	$(PY) scripts/build_tinyasr.py
 
 demo: $(PY)
 	$(CLI) run --provider fake:demo --decider local --text "show me a dry run"

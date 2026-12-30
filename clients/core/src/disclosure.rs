@@ -26,6 +26,7 @@ const OFFLINE: &[&str] = &[
     "parakeet",
     "canary",
     "whisper",
+    "tinyasr",
 ];
 
 fn company(vendor: &str) -> Option<&'static str> {

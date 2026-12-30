@@ -167,7 +167,7 @@ public enum LiveProviders {
     }
 }
 
-/// A speech model the brain can run on this Mac (src/freefall/audio/local_speech.py).
+/// A speech model the brain can run on this Mac (src/freefall/audio/local_speech.py, tinyasr.py).
 public struct LocalSpeechModel: Equatable, Sendable, Identifiable {
     public let id: String  // the brain's --stt spec
     public let name: String
@@ -183,6 +183,9 @@ public struct LocalSpeechModel: Equatable, Sendable, Identifiable {
               note: "Smallest, 99 languages. About 2 s a sentence on an Intel Mac; weak on single words."),
         .init(id: "whisper:turbo", name: "Whisper Turbo", size: "1.1 GB",
               note: "Accurate, 99 languages. Slow without a recent Mac: about 10 s a sentence on Intel. Uses up to 4 GB of memory."),
+        // tinyasr (src/freefall/audio/tinyasr.py): its own small library, built with `make tinyasr`.
+        .init(id: "tinyasr:uz", name: "TinyASR Uzbek", size: "37 MB",
+              note: "Uzbek in the Latin alphabet. Very quick: about 0.1 s a sentence. Needs make tinyasr in the Freefall folder first."),
     ]
 
     /// The saved choice, or nil (cloud) when it names no model here.

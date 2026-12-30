@@ -10,6 +10,8 @@
                           only when DeepSeek is the model, see cli.serve_notes)
   parakeet:v3, canary:180m-flash, whisper:small, whisper:turbo
                           a speech model on this computer, no key (audio/local_speech.py)
+  tinyasr:uz, tinyasr:uz-cyrl, tinyasr:uz-mixed
+                          tinyasr on this computer, no key (audio/tinyasr.py)
   fake:<text>             returns fixed text (tests)
 
 `stt_language` (config, `--stt-language`) is an ISO 639-1 code such as "es"
@@ -36,6 +38,7 @@ from ..providers import _http
 from ..providers._http import _safe_error_text
 from ..providers.gemini import default_thinking, is_thinking_rejection, supports_temperature
 from ..redact import redact
+from . import tinyasr
 
 # LANGUAGES and voice_stays_local are still imported from here; they live
 # where the brain can read them at start without the HTTP clients.
@@ -484,6 +487,8 @@ def make_stt(spec: str, config: Config) -> STT:
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
     if is_local(spec):
         return LocalTranscription(spec, normalize_language(language))
+    if vendor == tinyasr.VENDOR:
+        return tinyasr.TinyTranscription(spec)
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
     raise ValueError(f"unknown STT {spec!r}")

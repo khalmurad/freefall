@@ -203,8 +203,9 @@ def voice_stays_local(config) -> bool:
     streams the mic to its model, is refused then. Here, not in stt, so the
     brain can say it in session.created before the speech clients load."""
     from ..config import split_spec
+    from . import tinyasr
 
-    return split_spec(config.stt)[0] == LOCAL_VENDOR or is_local(config.stt)
+    return split_spec(config.stt)[0] == LOCAL_VENDOR or is_local(config.stt) or tinyasr.is_vendor(config.stt)
 
 
 def models_root() -> Path:
