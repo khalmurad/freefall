@@ -62,6 +62,7 @@ def build_library():
 
 def test_specs_share_one_pack_and_name_their_language():
     assert tinyasr.is_tiny(SPEC) and tinyasr.is_tiny("tinyasr:uz-cyrl") and tinyasr.is_tiny("tinyasr:uz-mixed")
+    assert tinyasr.is_tiny("tinyasr:uz-2026")
     assert not tinyasr.is_tiny("tinyasr:fr") and tinyasr.is_vendor("tinyasr:fr")
     assert not tinyasr.is_vendor("parakeet:v3")
     assert {tinyasr.model_dir(spec) for spec in tinyasr.SPECS} == {tinyasr.model_dir(SPEC)}
@@ -209,7 +210,7 @@ def test_transcribe_feeds_16k_floats_and_joins_every_piece(ready):
     stt = make_stt(SPEC, Config())
     assert isinstance(stt, tinyasr.TinyTranscription) and stt.name == SPEC
     one_second_24k = array("h", [1000] * 24000).tobytes()
-    assert asyncio.run(stt.transcribe(one_second_24k, 24000)) == "Safari'ni oç va yangi"
+    assert asyncio.run(stt.transcribe(one_second_24k, 24000)) == "Safari'ni och va yangi"
     assert ready.pushed == 16000
     assert stt.last_ms > 0
     new = next(call for call in ready.calls if call[0] == "tinyasr_file_new")
@@ -223,8 +224,30 @@ def test_each_spec_asks_for_its_own_script_on_one_loaded_pack(ready):
     for spec in tinyasr.SPECS:
         asyncio.run(make_stt(spec, Config()).transcribe(audio, 16000))
     asked = [call[2] for call in ready.calls if call[0] == "tinyasr_file_new"]
-    assert asked == [b"uz-Latn", b"uz-Cyrl", b"uz-Latin-Russian"]
+    assert asked == [b"uz-Latn", b"uz-Latn", b"uz-Cyrl", b"uz-Latin-Russian"]
     assert names(ready).count("tinyasr_load_file") == 1
+
+
+def test_the_2026_spec_keeps_the_spelling_the_pack_writes(ready):
+    audio = array("h", [1000] * 16000).tobytes()
+    assert asyncio.run(make_stt("tinyasr:uz-2026", Config()).transcribe(audio, 16000)) == "Safari'ni oç va yangi"
+
+
+@pytest.mark.parametrize(
+    "written, common",
+    [
+        ("Mana şu körib turgan öyiningni özing öynab ber.", "Mana shu ko'rib turgan o'yiningni o'zing o'ynab ber."),
+        ("Yandex brauzerni oç va Youtube\u02bcga kir.", "Yandex brauzerni och va Youtube'ga kir."),
+        ("Öçir, ğişt, Şahar, Çiqiş", "O'chir, g'isht, Shahar, Chiqish"),
+        ("ŞAHAR ÇIQIŞ ÖĞIL", "SHAHAR CHIQISH O'G'IL"),
+        ("ma\u2019lumot va ta\u2019til", "ma'lumot va ta'til"),
+        ("Сафари браузерини оч", "Сафари браузерини оч"),
+        ("open Calculator", "open Calculator"),
+        ("", ""),
+    ],
+)
+def test_common_latin_writes_the_2026_letters_the_earlier_way(written, common):
+    assert tinyasr.common_latin(written) == common
 
 
 def test_audio_too_short_to_hold_speech_is_not_sent_to_the_library(ready):

@@ -478,11 +478,12 @@ freefall serve --stt tinyasr:uz            # or pick TinyASR Uzbek in the app: S
 
 | Spec | Writes |
 |---|---|
-| `tinyasr:uz` | Latin, the 2026 alphabet: `Safari brauzerini oç` |
+| `tinyasr:uz` | Latin as most Uzbek text is written (`o'`, `g'`, `sh`, `ch`): `Safari brauzerini och` |
+| `tinyasr:uz-2026` | Latin in the 2026 alphabet, as the model writes it: `Safari brauzerini oç` |
 | `tinyasr:uz-cyrl` | Cyrillic: `Сафари браузерини оч` |
 | `tinyasr:uz-mixed` | Latin, with Russian words kept in Cyrillic |
 
-All three share one download. The planner is told you speak Uzbek without `--stt-language`. Offline, with `--decider local`, Uzbek requests (`oç`, `körsat`, `qidir`, `bosing` ...) count as addressed to Freefall, and the words that send, delete, buy or pay (`yubor`, `öçir`, `sotib ol`, `töla`, `parol` ...) ask first, in all three ways Uzbek is written. Code: `src/freefall/audio/tinyasr.py`, `scripts/build_tinyasr.py`.
+All four share one download. `tinyasr:uz` is the one to use with a planner model: models have read far more Uzbek in the earlier alphabet, and one read `öyiningni` (your game) as `uyingizni` (your house). The planner is told you speak Uzbek without `--stt-language`. Offline, with `--decider local`, Uzbek requests (`oç`, `körsat`, `qidir`, `bosing` ...) count as addressed to Freefall, and the words that send, delete, buy or pay (`yubor`, `öçir`, `sotib ol`, `töla`, `parol` ...) ask first, in every way Uzbek is written. Code: `src/freefall/audio/tinyasr.py`, `scripts/build_tinyasr.py`.
 
 To remove a downloaded model, run `freefall speech-model remove <model>`, for example `freefall speech-model remove parakeet:v3`. If Windows says a file is in use, close the program using the model and retry. The command prints `missing` once the model folder is gone.
 

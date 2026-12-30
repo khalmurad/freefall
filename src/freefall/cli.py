@@ -2012,6 +2012,7 @@ def build_parser() -> argparse.ArgumentParser:
             "whisper:small",
             "whisper:turbo",
             "tinyasr:uz",
+            "tinyasr:uz-2026",
             "tinyasr:uz-cyrl",
             "tinyasr:uz-mixed",
         ],

@@ -2,9 +2,11 @@
 small int4 Zipformer models (about 35 MB per language pack), run on the CPU by
 a dependency-free Rust library that this module loads through ctypes.
 
-Specs: `tinyasr:uz` (Uzbek, Latin script), `tinyasr:uz-cyrl` (Cyrillic) and
-`tinyasr:uz-mixed` (Latin with Russian words kept in Cyrillic). One pack holds
-all three, so they share one download.
+Specs: `tinyasr:uz` (Uzbek, Latin script as most text is written: o', g', sh,
+ch), `tinyasr:uz-2026` (Latin in the 2026 alphabet, as the pack writes it: ö,
+ğ, ş, ç), `tinyasr:uz-cyrl` (Cyrillic) and `tinyasr:uz-mixed` (Latin with
+Russian words kept in Cyrillic). One pack holds them all, so they share one
+download.
 
 Two things must be on this computer, and nothing here builds or installs
 code at runtime:
@@ -102,10 +104,19 @@ PACKS = {
 # spec: (pack, the pack's own language code, ISO 639-1 code for the planner)
 SPECS = {
     "tinyasr:uz": ("uz", "uz-Latn", "uz"),
+    "tinyasr:uz-2026": ("uz", "uz-Latn", "uz"),
     "tinyasr:uz-cyrl": ("uz", "uz-Cyrl", "uz"),
     "tinyasr:uz-mixed": ("uz", "uz-Latin-Russian", "uz"),
 }
 DEFAULT = "tinyasr:uz"
+# The pack writes Uzbek Latin in the 2026 alphabet. Nearly all Uzbek text a
+# planner model has read, and what search boxes and file names hold, is in the
+# alphabet before it, so these specs hand the text on in that one: a planner
+# read "öyiningni" (your game) as "uyingizni" (your house). `tinyasr:uz-2026`
+# keeps the pack's own spelling.
+COMMON_LATIN = frozenset({"tinyasr:uz", "tinyasr:uz-mixed"})
+_DIGRAPHS = {"ş": "sh", "ç": "ch"}
+_APOSTROPHE = {"ö": "o'", "ğ": "g'", "\u02bc": "'", "\u2019": "'", "\u02bb": "'", "\u2018": "'"}
 
 NO_LIBRARY = "The tinyasr library is not built on this computer. In the Freefall folder, run: make tinyasr"
 
@@ -286,6 +297,31 @@ def join_words(words: list[dict]) -> str:
     return " ".join(text.split())
 
 
+def common_latin(text: str) -> str:
+    """Uzbek Latin of the 2026 alphabet in the one before it: ö, ğ, ş, ç become
+    o', g', sh, ch, and every kind of apostrophe the plain one. A capital
+    keeps its case (Ş -> Sh, or SH inside a word in capitals). Other letters,
+    Cyrillic included, pass through."""
+    out: list[str] = []
+    for i, ch in enumerate(text):
+        low = ch.lower()
+        if low in _APOSTROPHE:
+            piece = _APOSTROPHE[low]
+            out.append(piece.upper() if ch != low else piece)
+        elif low in _DIGRAPHS:
+            piece = _DIGRAPHS[low]
+            if ch == low:
+                out.append(piece)
+            else:
+                after = text[i + 1 : i + 2]
+                before = text[i - 1 : i] if i else ""
+                shout = after.isupper() or (not after.isalpha() and before.isupper())
+                out.append(piece.upper() if shout else piece.capitalize())
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def _bind(lib: ctypes.CDLL) -> None:
     c = ctypes
     lib.tinyasr_version.restype = c.c_uint32
@@ -395,7 +431,10 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE) -> str:
                 raise LocalSpeechError(why)
             _unload()
             _engine = Engine(pack)
-        return "" if pcm is None else _engine.transcribe(pcm, rate, language)
+        if pcm is None:
+            return ""
+        text = _engine.transcribe(pcm, rate, language)
+    return common_latin(text) if spec in COMMON_LATIN else text
 
 
 def preload(spec: str) -> None:
