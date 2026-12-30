@@ -1,0 +1,713 @@
+"""Game mode (`freefall play`): a short, fast loop that plays what is in the
+window in front.
+
+The planner loop reads the screen, writes command lines and checks each one,
+which takes a second or more a step and asks before a click it cannot name.
+A game needs several decisions a second on a canvas that names nothing. So
+this loop is a different shape:
+
+  profile   a goal and a few named actions, each a short list of Freefall
+            command lines (`press left`, `click 500 800`, `hold right`).
+            Written by hand, or once by the planner from a screenshot (--auto).
+  tick      one frame of the game window goes to the decision model with one
+            question, "which action now?", and the answer's lines run.
+
+What keeps it inside the game:
+
+  - only the profile's actions run, and a profile may hold only pointer and
+    plain key lines: no text, no shortcuts with Cmd, Ctrl, Alt or the Windows
+    key, no `open` or `menu`;
+  - pointer lines are written on a 0..1000 grid over the game area, so they
+    cannot land outside it;
+  - input is posted only while the window that was in front at the start
+    still is; another window in front pauses the loop and releases held keys;
+  - Esc twice stops it, and so does the time limit (--seconds).
+
+Nothing is posted without --live: the default prints what it would do.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import statistics
+import sys
+import time
+import tomllib
+from collections import Counter, deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from .commands import Command, Rejected, parse_line
+from .types import DisplayGeometry, Frame, Message
+
+GRID = 1000  # pointer lines of a profile are written on a GRID x GRID square over the game area
+MAX_ACTIONS = 12
+MAX_LINES = 6  # command lines in one action
+MAX_ACTION_MS = 1500  # waits inside one action, in all
+MIN_INTERVAL_MS = 50
+MAX_INTERVAL_MS = 5000
+NOTHING = "wait"  # the action every profile has: do nothing this tick
+ALLOWED_VERBS = frozenset({"press", "hold", "release", "click", "double", "drag", "move", "wait"})
+# A shortcut can leave the game (Cmd+Q, Alt+Tab, Ctrl+W), so no action holds one of these.
+REFUSED_KEYS = frozenset({"cmd", "rightcmd", "control", "rightcontrol", "option", "rightoption", "fn"})
+_NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+MAX_FAILURES = 5  # decisions failing in a row before the loop gives up
+# How long `press <key>` holds the key here. The planner's press is down and up
+# at once, which a game that reads the keyboard once a frame can miss.
+TAP_MS = 60
+
+
+class ProfileError(ValueError):
+    """A profile that cannot be played, in words for the person who wrote it."""
+
+
+@dataclass
+class Action:
+    name: str
+    lines: list[Command] = field(default_factory=list)  # as written
+
+    @property
+    def text(self) -> str:
+        return "; ".join(c.raw for c in self.lines) or "do nothing"
+
+    @property
+    def steps(self) -> list[Command]:
+        """What runs: each one-key `press` as hold, a short wait, release."""
+        out: list[Command] = []
+        for cmd in self.lines:
+            keys = cmd.args.get("keys") or []
+            if cmd.verb == "press" and len(keys) == 1:
+                key = keys[0]
+                out += [
+                    Command("hold", {"key": key, "modifier": False}, f"hold {key}"),
+                    Command("wait", {"ms": TAP_MS}, f"wait {TAP_MS}"),
+                    Command("release", {"key": key, "modifier": False}, f"release {key}"),
+                ]
+            else:
+                out.append(cmd)
+        return out
+
+
+@dataclass
+class Profile:
+    goal: str
+    actions: dict[str, Action]
+    interval_ms: int = 300
+    hint: str = ""
+    # The game inside the window, as x0 y0 x1 y1 on the 0..1000 grid of the
+    # window (a game in a browser tab); None = the whole window.
+    area: tuple[int, int, int, int] | None = None
+
+    def to_toml(self) -> str:
+        def s(text: str) -> str:
+            return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+        out = [f"goal = {s(self.goal)}", f"interval_ms = {self.interval_ms}"]
+        if self.hint:
+            out.append(f"hint = {s(self.hint)}")
+        if self.area:
+            out.append(f"area = [{', '.join(str(v) for v in self.area)}]")
+        out += ["", "[actions]"]
+        out += [f"{a.name} = {s('; '.join(c.raw for c in a.lines))}" for a in self.actions.values()]
+        return "\n".join(out) + "\n"
+
+
+def parse_action(name: str, text: str) -> Action:
+    """One action from its name and its lines (`;` or a line break between
+    them). Empty text is an action that does nothing."""
+    name = name.strip().lower()
+    if not _NAME.match(name):
+        raise ProfileError(f"action name {name!r}: use a short lowercase word such as left, jump or drop")
+    lines: list[Command] = []
+    waited = 0
+    for i, raw in enumerate(part.strip() for part in re.split(r"[;\n]", text)):
+        if not raw:
+            continue
+        cmd = parse_line(raw, width=GRID, height=GRID, index=i)
+        if cmd is None or isinstance(cmd, Rejected):
+            why = f" ({cmd.reason})" if cmd is not None else ""
+            raise ProfileError(f"action {name}: {raw!r} is not a command line{why}")
+        if cmd.verb not in ALLOWED_VERBS:
+            raise ProfileError(
+                f"action {name}: {cmd.verb!r} is not allowed in a game (use {', '.join(sorted(ALLOWED_VERBS))})"
+            )
+        keys = cmd.args.get("keys") or ([cmd.args["key"]] if "key" in cmd.args else [])
+        if bad := [k for k in keys if k in REFUSED_KEYS]:
+            raise ProfileError(f"action {name}: {raw!r} uses {bad[0]}, and a shortcut could leave the game")
+        if cmd.verb == "wait":
+            waited += int(cmd.args.get("ms", 0))
+        lines.append(cmd)
+    if len(lines) > MAX_LINES:
+        raise ProfileError(f"action {name}: at most {MAX_LINES} lines in one action")
+    if waited > MAX_ACTION_MS:
+        raise ProfileError(f"action {name}: its waits add up to {waited} ms, more than {MAX_ACTION_MS}")
+    return Action(name, lines)
+
+
+def _area(value: Any) -> tuple[int, int, int, int] | None:
+    if value in (None, "", []):
+        return None
+    try:
+        x0, y0, x1, y1 = (int(round(float(v))) for v in value)
+    except (TypeError, ValueError):
+        raise ProfileError("area: four numbers x0 y0 x1 y1 on the 0..1000 grid of the window") from None
+    if not (0 <= x0 < x1 <= GRID and 0 <= y0 < y1 <= GRID) or x1 - x0 < 50 or y1 - y0 < 50:
+        raise ProfileError("area: x0 y0 x1 y1 inside 0..1000, at least 50 wide and 50 high")
+    return x0, y0, x1, y1
+
+
+def make_profile(
+    goal: str,
+    actions: dict[str, str],
+    *,
+    interval_ms: int = 300,
+    hint: str = "",
+    area: Any = None,
+) -> Profile:
+    goal = " ".join(str(goal).split())
+    if not goal:
+        raise ProfileError("the profile needs a goal: one sentence on what winning looks like")
+    if len(goal) > 400 or len(hint) > 600:
+        raise ProfileError("keep the goal under 400 characters and the hint under 600")
+    parsed = {a.name: a for a in (parse_action(n, t) for n, t in actions.items())}
+    if len(parsed) != len(actions):
+        raise ProfileError("two actions have the same name")
+    if not any(a.lines for a in parsed.values()):
+        raise ProfileError("the profile needs at least one action that does something")
+    parsed.setdefault(NOTHING, Action(NOTHING))
+    if len(parsed) > MAX_ACTIONS:
+        raise ProfileError(f"at most {MAX_ACTIONS} actions")
+    try:
+        interval = int(interval_ms)
+    except (TypeError, ValueError):
+        raise ProfileError("interval_ms: a number of milliseconds") from None
+    if not MIN_INTERVAL_MS <= interval <= MAX_INTERVAL_MS:
+        raise ProfileError(f"interval_ms: between {MIN_INTERVAL_MS} and {MAX_INTERVAL_MS}")
+    return Profile(goal, parsed, interval, " ".join(str(hint).split()), _area(area))
+
+
+def load_profile(path: str | Path) -> Profile:
+    try:
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ProfileError(f"cannot read {path}: {exc.strerror or exc}") from None
+    except tomllib.TOMLDecodeError as exc:
+        raise ProfileError(f"{path} is not valid TOML: {exc}") from None
+    actions = data.get("actions")
+    if not isinstance(actions, dict) or not all(isinstance(v, str) for v in actions.values()):
+        raise ProfileError(f'{path}: an [actions] table of name = "command lines" is needed')
+    return make_profile(
+        data.get("goal", ""),
+        actions,
+        interval_ms=data.get("interval_ms", 300),
+        hint=data.get("hint", ""),
+        area=data.get("area"),
+    )
+
+
+# ------------------------------------------------------------------ the window
+
+
+@dataclass(frozen=True)
+class Rect:
+    """A rectangle in global screen space (points on macOS, pixels on Windows)."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+
+    def inside(self, area: tuple[int, int, int, int] | None) -> "Rect":
+        if area is None:
+            return self
+        x0, y0, x1, y1 = area
+        return Rect(
+            self.x + self.w * x0 / GRID,
+            self.y + self.h * y0 / GRID,
+            self.w * (x1 - x0) / GRID,
+            self.h * (y1 - y0) / GRID,
+        )
+
+
+def parse_region(text: str) -> Rect:
+    try:
+        x, y, w, h = (float(v) for v in re.split(r"[,\s]+", text.strip()))
+    except ValueError:
+        raise ProfileError("--region: four numbers X,Y,W,H in screen points") from None
+    if w < 50 or h < 50:
+        raise ProfileError("--region: at least 50 wide and 50 high")
+    return Rect(x, y, w, h)
+
+
+def window_rect(win: int) -> Rect | None:
+    """Where a window is on screen, or None when it cannot be read."""
+    try:
+        if sys.platform == "darwin":
+            import Quartz as Q
+
+            for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionIncludingWindow, win) or []:
+                b = w.get("kCGWindowBounds") or {}
+                if int(w.get("kCGWindowNumber", 0)) == win and b.get("Width", 0) and b.get("Height", 0):
+                    return Rect(float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"]))
+            return None
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            from ._win32 import ensure_dpi_aware
+
+            ensure_dpi_aware()
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            rect, origin = wintypes.RECT(), wintypes.POINT(0, 0)
+            # The client area: the game without the title bar and borders.
+            if not user32.GetClientRect(wintypes.HWND(win), ctypes.byref(rect)):
+                return None
+            if not user32.ClientToScreen(wintypes.HWND(win), ctypes.byref(origin)):
+                return None
+            if rect.right <= 0 or rect.bottom <= 0:
+                return None
+            return Rect(float(origin.x), float(origin.y), float(rect.right), float(rect.bottom))
+    except Exception:
+        return None
+    return None
+
+
+class Grabber:
+    """Frames of one rectangle of the screen, small enough to decide on fast."""
+
+    def __init__(self, backend, rect: Rect, clock, *, max_edge: int = 512, jpeg_quality: int = 60, displays=None):
+        from .capture.displays import display_at, list_displays
+
+        self.backend = backend
+        self.rect = rect
+        self.clock = clock
+        self.max_edge = max_edge
+        self.jpeg_quality = jpeg_quality
+        shown = displays if displays is not None else list_displays()
+        cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
+        self.display = display_at(cx, cy, shown) or (shown[0] if shown else None)
+        if self.display is None:
+            raise ProfileError("no display to capture")
+        self.region = DisplayGeometry(
+            self.display.display_id, rect.x, rect.y, rect.w, rect.h, self.display.scale, self.display.is_main
+        )
+        self.seq = 0
+
+    def grab(self) -> Frame:
+        from .capture.gate import downscale, encode_jpeg
+
+        t = self.clock.now()
+        if getattr(self.backend, "name", "") == "mss":
+            img = self.backend.grab(self.region, self.max_edge)  # mss grabs a rectangle directly
+        else:
+            d = self.display
+            # The whole display, scaled so the game area's long edge comes out near max_edge.
+            long_pt = max(d.width_pt, d.height_pt)
+            share = max(max(self.rect.w, self.rect.h) / long_pt, 0.05)
+            full = self.backend.grab(d, min(int(long_pt * d.scale), int(self.max_edge / share) + 1))
+            sx, sy = full.width / d.width_pt, full.height / d.height_pt
+            box = (
+                max(0, int((self.rect.x - d.x) * sx)),
+                max(0, int((self.rect.y - d.y) * sy)),
+                min(full.width, int((self.rect.x - d.x + self.rect.w) * sx)),
+                min(full.height, int((self.rect.y - d.y + self.rect.h) * sy)),
+            )
+            if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+                raise ProfileError("the game area is off the screen")
+            img = downscale(full.crop(box), self.max_edge)
+        self.seq += 1
+        return Frame(encode_jpeg(img, self.jpeg_quality), img.width, img.height, t, seq=self.seq, display=self.region)
+
+    def grid_frame(self) -> Frame:
+        """What a profile's pointer lines are mapped with: the 0..1000 grid over the area."""
+        return Frame(b"", GRID, GRID, self.clock.now(), display=self.region)
+
+
+# ------------------------------------------------------------------ the loop
+
+
+def question(profile: Profile):
+    from .decide.base import Question
+
+    listed = "; ".join(f"{a.name} = {a.text}" for a in profile.actions.values())
+    text = (
+        "The image is one frame of a game being played right now. "
+        f"Goal: {profile.goal} "
+        + (f"{profile.hint} " if profile.hint else "")
+        + f"Pick the one action to take at this moment. Actions: {listed}. "
+        f"Pick {NOTHING} when no action helps yet."
+    )
+    return Question("action", "choice", text, options=list(profile.actions))
+
+
+@dataclass
+class PlayResult:
+    ticks: int = 0
+    acted: int = 0
+    failures: int = 0
+    paused_ticks: int = 0
+    seconds: float = 0.0
+    stopped: str = ""
+    decide_ms: list[float] = field(default_factory=list)
+    grab_ms: list[float] = field(default_factory=list)
+    chosen: Counter = field(default_factory=Counter)
+
+    def summary(self) -> list[str]:
+        out = [f"stopped: {self.stopped}", f"{self.ticks} decisions in {self.seconds:.1f} s, {self.acted} acted on"]
+        if self.decide_ms:
+            ordered = sorted(self.decide_ms)
+            p95 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
+            out.append(
+                f"decision: median {statistics.median(ordered):.0f} ms, p95 {p95:.0f} ms; "
+                f"frame: median {statistics.median(self.grab_ms):.0f} ms"
+            )
+        if self.chosen:
+            out.append("actions: " + ", ".join(f"{n} x{c}" for n, c in self.chosen.most_common()))
+        if self.failures:
+            out.append(f"{self.failures} decisions failed")
+        if self.paused_ticks:
+            out.append("paused while another window was in front")
+        return out
+
+
+async def play(
+    profile: Profile,
+    *,
+    decider,
+    grabber,
+    executor,
+    killswitch,
+    in_front: Callable[[], bool] = lambda: True,
+    seconds: float = 60.0,
+    out: Callable[[str], None] = print,
+    log: Callable[[dict], None] | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], Any] = asyncio.sleep,
+) -> PlayResult:
+    """Run the loop until Esc twice, the time limit, or too many failed
+    decisions in a row. Held keys and buttons are released on every way out."""
+    q = question(profile)
+    res = PlayResult()
+    recent: deque[str] = deque(maxlen=6)
+    start = monotonic()
+    deadline = start + seconds
+    failing = 0
+    paused = False
+    said: set[str] = set()
+    try:
+        while True:
+            tick = monotonic()
+            if killswitch.stopped:
+                res.stopped = killswitch.reason or "stopped"
+                break
+            if tick >= deadline:
+                res.stopped = f"time limit ({seconds:g} s)"
+                break
+            if not in_front():
+                if not paused:
+                    paused = True
+                    executor.release_all()
+                    out("paused: another window is in front (bring the game back, or press Esc twice)")
+                res.paused_ticks += 1
+                await sleep(0.2)
+                continue
+            if paused:
+                paused = False
+                out("resumed")
+            try:
+                frame = await asyncio.to_thread(grabber.grab)
+                grabbed = monotonic()
+                answers = await decider.decide(
+                    [q], text="Recent actions, oldest first: " + (", ".join(recent) or "none"), images=[frame]
+                )
+                decided = monotonic()
+                choice = answers[0].choice if answers else None
+                if choice not in profile.actions:
+                    raise ValueError("the decision model named no action of the profile")
+            except Exception as exc:  # a failed decision is a skipped tick, never an action
+                failing += 1
+                res.failures += 1
+                why = f"{type(exc).__name__}: {exc}"
+                if why not in said:
+                    said.add(why)
+                    out(f"decision failed ({why})")
+                if failing >= MAX_FAILURES:
+                    res.stopped = f"{MAX_FAILURES} decisions failed in a row: {why}"
+                    break
+                await sleep(min(1.0, 0.2 * failing))
+                continue
+            failing = 0
+            res.ticks += 1
+            res.grab_ms.append((grabbed - tick) * 1000)
+            res.decide_ms.append((decided - grabbed) * 1000)
+            res.chosen[choice] += 1
+            recent.append(choice)
+            action = profile.actions[choice]
+            ran = ""
+            # The decision took time: check again before anything is posted.
+            if action.lines and not killswitch.stopped and in_front():
+                grid = grabber.grid_frame()
+                for cmd in action.steps:
+                    r = await executor.execute(cmd, grid)
+                    if r.error:
+                        ran = f" (not run: {r.error})"
+                        break
+                else:
+                    res.acted += 1
+            out(f"{decided - start:6.1f}s  {choice:<10} {(decided - grabbed) * 1000:5.0f} ms{ran}")
+            if log:
+                log(
+                    {
+                        "t": round(decided - start, 3),
+                        "action": choice,
+                        "grab_ms": round((grabbed - tick) * 1000, 1),
+                        "decide_ms": round((decided - grabbed) * 1000, 1),
+                        "ran": not ran and bool(action.lines),
+                    }
+                )
+            rest = profile.interval_ms / 1000 - (monotonic() - tick)
+            if rest > 0:
+                await sleep(rest)
+    finally:
+        executor.release_all()
+        res.seconds = monotonic() - start
+    return res
+
+
+# ------------------------------------------------------------------ --auto
+
+AUTO_SYSTEM = f"""You set up a game for a fast player model. You get one screenshot of a window with a game in it.
+Reply with these lines only, no other text:
+
+goal: <one sentence: what the player should achieve>
+hint: <one or two sentences the player needs at every moment: what to avoid, when to act>
+area: X0 Y0 X1 Y1
+interval_ms: <milliseconds between decisions, 150 to 1000>
+action <name>: <command lines separated by ;>
+
+Rules:
+- area is the game itself inside the screenshot, on a grid where the screenshot is 0..{GRID} wide and 0..{GRID} high. Leave browser bars, page text and ads out.
+- 2 to 8 actions. Names are short lowercase words (left, right, jump, drop, fire).
+- Command lines: press <key> | hold <key> | release <key> | click X Y | double X Y | drag X1 Y1 X2 Y2 | move X Y | wait MS
+- Keys: left right up down space return tab escape, letters a-z, digits 0-9, shift. Never cmd, control, option.
+- X and Y of pointer lines are on a 0..{GRID} grid over the area (not over the screenshot): 500 500 is the middle of the game.
+- An action that moves for a while is: hold right; wait 150; release right
+- The player sees one frame, picks one action, then sees the next frame. An action named {NOTHING} (do nothing) always exists; do not list it.
+- Use the controls the game shows on screen or that this kind of game normally has."""
+
+
+def parse_auto(text: str) -> Profile:
+    """The profile in the planner's reply to AUTO_SYSTEM."""
+    fields: dict[str, str] = {}
+    actions: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip().strip("`").strip()
+        if m := re.match(r"^action\s+([A-Za-z][\w]*)\s*:\s*(.*)$", line, re.I):
+            actions[m.group(1).lower()] = m.group(2)
+        elif m := re.match(r"^(goal|hint|area|interval_ms)\s*:\s*(.*)$", line, re.I):
+            fields[m.group(1).lower()] = m.group(2).strip()
+    actions.pop(NOTHING, None)
+    if not actions:
+        raise ProfileError("the model wrote no actions")
+    area = re.findall(r"-?\d+(?:\.\d+)?", fields.get("area", "")) or None
+    interval = re.search(r"\d+", fields.get("interval_ms", ""))
+    return make_profile(
+        fields.get("goal", ""),
+        actions,
+        interval_ms=int(interval.group()) if interval else 300,
+        hint=fields.get("hint", ""),
+        area=area,
+    )
+
+
+async def auto_profile(provider, frame: Frame, *, note: str = "") -> Profile:
+    """Ask the planner once for a profile of the game in `frame`."""
+    ask = "Set up this game." + (f" The user says: {note}" if note else "")
+    text = ""
+    async for delta in provider.stream(
+        [Message("system", AUTO_SYSTEM), Message("user", ask)], images=[frame], max_tokens=500
+    ):
+        text += delta
+    return parse_auto(text)
+
+
+def describe(profile: Profile) -> list[str]:
+    out = [f"goal: {profile.goal}"]
+    if profile.hint:
+        out.append(f"hint: {profile.hint}")
+    if profile.area:
+        out.append("game area inside the window: " + " ".join(str(v) for v in profile.area) + f" (of {GRID})")
+    out.append(f"one decision about every {profile.interval_ms} ms")
+    out += [f"  {a.name:<10} {a.text}" for a in profile.actions.values()]
+    return out
+
+
+def flag_actions(items: Sequence[str]) -> dict[str, str]:
+    """--action name="press left" flags as a name -> lines table."""
+    out: dict[str, str] = {}
+    for item in items:
+        name, sep, lines = item.partition("=")
+        if not sep:
+            raise ProfileError(f'--action {item!r}: write it as name="press left"')
+        if name.strip().lower() in out:
+            raise ProfileError(f"--action {name.strip()!r} is given twice")
+        out[name.strip().lower()] = lines.strip().strip("\"'")
+    return out
+
+
+# ------------------------------------------------------------------ the command
+
+
+async def _countdown(seconds: float, what: str, out: Callable[[str], None]) -> None:
+    if seconds <= 0:
+        return
+    out(f"{what} in {seconds:g} s: bring the game window to the front now")
+    await asyncio.sleep(seconds)
+
+
+def _front_window(front) -> tuple[int, int] | None:
+    try:
+        return front.front_window()
+    except Exception:
+        return None
+
+
+async def run_cli(args, cfg, *, out: Callable[[str], None] = print) -> int:
+    """`freefall play`. Returns the exit code: 0 played, 2 could not start."""
+    import json
+
+    from .act.backend import make_input_backend
+    from .act.executor import Executor
+    from .act.focus import make_front_app
+    from .capture.backends import make_backend
+    from .clock import SessionClock
+    from .decide import get_decider
+    from .providers._http import aclose_all
+    from .safety import KillSwitch
+
+    live = bool(args.live)
+    front = make_front_app()
+    if front is None:
+        out("error: game mode needs macOS or Windows (it reads which window is in front)")
+        return 2
+    try:
+        profile: Profile | None = None
+        if args.profile:
+            profile = load_profile(args.profile)
+        elif args.action:
+            profile = make_profile(args.goal or "", flag_actions(args.action), interval_ms=args.interval_ms or 300)
+        elif not args.auto:
+            out("error: give --profile FILE, or --goal with --action, or --auto to let the planner set the game up")
+            return 2
+        region = parse_region(args.region) if args.region else None
+        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+    except Exception as exc:
+        out(f"error: {exc}")
+        return 2
+    clock = SessionClock()
+    decider = get_decider(cfg.decider, cfg)
+    monitor = None
+    try:
+        if profile is None:
+            from .providers import get_provider
+
+            await _countdown(args.delay, "looking at the game", out)
+            seen = _front_window(front)
+            rect = region or (window_rect(seen[0]) if seen else None)
+            if rect is None:
+                out("error: could not read the window in front (is a window open and in front?)")
+                return 2
+            look = Grabber(backend, rect, clock, max_edge=1024, jpeg_quality=70)
+            provider = get_provider(cfg.provider, cfg)
+            out(f"asking {provider.name} to set the game up (one screenshot of that window goes to it)")
+            profile = await auto_profile(provider, await asyncio.to_thread(look.grab), note=args.goal or "")
+        if args.interval_ms:
+            profile.interval_ms = min(MAX_INTERVAL_MS, max(MIN_INTERVAL_MS, int(args.interval_ms)))
+        for line in describe(profile):
+            out(line)
+        if args.save:
+            Path(args.save).write_text(profile.to_toml(), encoding="utf-8")
+            out(f"saved to {args.save} (play it again with --profile {args.save})")
+        name = getattr(decider, "name", cfg.decider)
+        out(f"each decision sends one small frame of the game window to {name}")
+        if not live:
+            out("dry run: nothing is pressed or clicked (add --live to play)")
+        elif not args.yes:
+            answer = await asyncio.to_thread(input, "Play with these actions? [y/N] ")
+            if answer.strip().lower() not in ("y", "yes", "ha"):
+                out("not started")
+                return 0
+        await _countdown(args.delay, "starting", out)
+        target = _front_window(front)
+        if target is None:
+            out("error: could not read the window in front")
+            return 2
+        rect = region or window_rect(target[0])
+        if rect is None:
+            out("error: could not read where the window in front is")
+            return 2
+        rect = rect.inside(profile.area)
+        app = front.app_name(target[1]) or "the window in front"
+        out(f"playing in {app}: {rect.w:.0f} x {rect.h:.0f} at {rect.x:.0f},{rect.y:.0f}, up to {args.seconds:g} s")
+        grabber = Grabber(backend, rect, clock, max_edge=args.max_edge)
+        killswitch = KillSwitch()
+        executor = Executor(make_input_backend(live), clock, killswitch, live=live)
+        if not args.no_tap:
+            from .act.interrupt import UserInputMonitor
+
+            loop = asyncio.get_running_loop()
+            monitor = UserInputMonitor(
+                killswitch, on_kill=lambda: loop.call_soon_threadsafe(out, "Esc twice: stopping")
+            ).start()
+            if monitor.error:
+                out(f"warning: {monitor.error}; Esc twice is OFF")
+                if live:
+                    out("refusing --live without the input monitor (Esc twice must work)")
+                    return 2
+            else:
+                out("Esc twice within 1 s stops it")
+        elif live:
+            out("refusing --live with --no-tap (Esc twice must work)")
+            return 2
+        log_file = None
+        log = None
+        if not args.no_log:
+            runs = Path(cfg.runs_dir)
+            runs.mkdir(parents=True, exist_ok=True)
+            log_path = runs / f"play-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+            log_file = log_path.open("w", encoding="utf-8")
+            log_file.write(json.dumps({"profile": profile.to_toml(), "decider": name, "live": live}) + "\n")
+
+            def log(row: dict) -> None:
+                log_file.write(json.dumps(row) + "\n")
+
+        try:
+            result = await play(
+                profile,
+                decider=decider,
+                grabber=grabber,
+                executor=executor,
+                killswitch=killswitch,
+                in_front=lambda: _front_window(front) == target,
+                seconds=args.seconds,
+                out=out,
+                log=log,
+            )
+        finally:
+            if log_file is not None:
+                log_file.close()
+        for line in result.summary():
+            out(line)
+        return 0
+    except ProfileError as exc:
+        out(f"error: {exc}")
+        return 2
+    except KeyboardInterrupt:
+        out("stopped (Ctrl-C)")
+        return 0
+    finally:
+        if monitor is not None:
+            monitor.stop()
+        await aclose_all()

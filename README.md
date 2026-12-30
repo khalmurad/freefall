@@ -296,6 +296,38 @@ Turn it on with **Live** in the app's popover, or headless with `app/build/freef
 
 Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
 
+## Game mode (preview)
+
+The planner loop takes a second or more a step and asks before a click it cannot name, so it cannot play a game. `freefall play` is a different loop for that: one small frame of the game window goes to a fast decision model with one question, "which action now?", and the answer's lines run. Several decisions a second, no planner in the loop.
+
+```bash
+freefall play --auto                       # the planner looks once and writes the profile; dry run, prints its choices
+freefall play --auto --save claw.toml --live   # really plays (asks once before it starts)
+freefall play --profile claw.toml --live --seconds 120
+freefall play --goal "Keep the ball in play" --action left="press left" --action right="press right" --live
+```
+
+A profile is a goal and a few named actions, each one or more command lines:
+
+```toml
+goal = "Move the claw over a prize and drop it."
+hint = "Drop only when the claw is right above a prize."
+interval_ms = 300
+area = [180, 120, 820, 930]      # the game inside the window, on a 0..1000 grid (a game in a browser tab)
+
+[actions]
+left = "press left"
+right = "press right"
+drop = "press space"
+dash = "hold right; wait 150; release right"
+```
+
+Pointer lines (`click 500 800`) are on a 0..1000 grid over the game area, so the same profile fits any window size. An action named `wait` (do nothing) always exists.
+
+What keeps it inside the game: only the profile's actions run; a profile may hold only `press`, `hold`, `release`, `click`, `double`, `drag`, `move` and `wait`, never text and never a shortcut with Cmd, Ctrl, Alt or the Windows key; pointer lines cannot land outside the game area; input is posted only while the window that was in front at the start still is (another window in front pauses the loop and releases held keys); Esc twice stops it; so does `--seconds` (60 by default). Without `--live` nothing is pressed.
+
+The decision model must read images: `--decider jev:openrouter:typesafe/jev-1.14` (the same OpenRouter key as the planner), `jev`, `openai:gpt-6-luna` or `structured:<provider>`. Each decision sends one frame of the game area (512 px on its long edge by default) to that model. The run ends with the speed it reached: decisions, the median and p95 decision time, and how often each action was picked; `runs/play-*.jsonl` keeps one line per decision. On an Apple M1 a frame takes about 90 ms to grab, so the decision model's own latency sets the pace. Code: `src/freefall/play.py`.
+
 ## The macOS app
 
 <p align="center">

@@ -1611,6 +1611,33 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
         raise
 
 
+def cmd_play(args) -> int:
+    """Game mode: play what is in the window in front (play.py)."""
+    from . import play
+
+    cfg = _config_from_args(args)
+    if split_spec(cfg.decider)[0] in ("local", "heuristic", "none"):
+        print(
+            "error: the offline 'local' checker cannot see a game. Pick a decision model that reads "
+            "images, e.g. --decider jev:openrouter:typesafe/jev-1.14",
+            file=sys.stderr,
+        )
+        return 2
+    needs = [cfg.decider] + ([cfg.provider] if args.auto and not args.profile and not args.action else [])
+    for spec in needs:
+        if missing := _missing_key_envs(cfg, spec):
+            print(
+                f"error: {spec} needs {' and '.join(missing)}, which is not set in this terminal. "
+                "Keys saved in Freefall.app reach only the brain the app starts.",
+                file=sys.stderr,
+            )
+            return 2
+    try:
+        return asyncio.run(play.run_cli(args, cfg))
+    except KeyboardInterrupt:
+        return 0
+
+
 def cmd_run(args) -> int:
     from .typed_text import scrub_console
 
@@ -1942,6 +1969,38 @@ def build_parser() -> argparse.ArgumentParser:
     rp = sub.add_parser("replay", help="print a recorded run (JSONL) with its timing table")
     rp.add_argument("run", nargs="?", help="run file or directory (default: latest log in the configured runs_dir)")
     rp.set_defaults(func=cmd_replay)
+
+    pl = sub.add_parser(
+        "play",
+        help="game mode: a fast loop that plays the game in the window in front (dry run unless --live)",
+    )
+    common(pl)
+    pl.add_argument("--provider", "--model", help="planner for --auto, e.g. openrouter:anthropic/claude-haiku-5.5")
+    pl.add_argument(
+        "--decider", help="the model that picks each action from a frame, e.g. jev:openrouter:typesafe/jev-1.14"
+    )
+    pl.add_argument("--profile", metavar="FILE", help="a game profile (TOML): goal, interval_ms and an [actions] table")
+    pl.add_argument("--goal", help="what to achieve, in one sentence (with --action), or a note for --auto")
+    pl.add_argument(
+        "--action",
+        action="append",
+        metavar='NAME="LINES"',
+        help='one action: a name and its command lines, e.g. --action left="press left" (repeat per action)',
+    )
+    pl.add_argument("--auto", action="store_true", help="let the planner look at the game once and write the profile")
+    pl.add_argument("--save", metavar="FILE", help="write the profile that is played to FILE")
+    pl.add_argument("--interval-ms", type=int, help="milliseconds between decisions (overrides the profile)")
+    pl.add_argument("--seconds", type=float, default=60.0, help="stop after this long (default 60)")
+    pl.add_argument("--delay", type=float, default=4.0, help="seconds to bring the game to the front (default 4)")
+    pl.add_argument("--region", metavar="X,Y,W,H", help="the game's rectangle on screen, instead of the front window")
+    pl.add_argument(
+        "--max-edge", type=int, default=512, help="longest edge of the frame the decider sees (default 512)"
+    )
+    pl.add_argument("--live", action="store_true", help="really press and click (default: only print the choices)")
+    pl.add_argument("--yes", action="store_true", help="with --live: do not ask before starting")
+    pl.add_argument("--no-tap", action="store_true", help="no input monitor (dry run only: Esc twice is off)")
+    pl.add_argument("--no-log", action="store_true", help="do not write a play-*.jsonl log of the decisions")
+    pl.set_defaults(func=cmd_play)
 
     b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
     common(b)
