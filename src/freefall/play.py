@@ -21,7 +21,9 @@ What keeps it inside the game:
     cannot land outside it;
   - input is posted only while the window that was in front at the start
     still is; another window in front pauses the loop and releases held keys;
-  - Esc twice stops it, and so does the time limit (--seconds).
+  - Esc twice stops it. So does the game ending (the decision model says so
+    three times running), five minutes with nothing to do, and a time limit
+    when one is given (--seconds).
 
 Nothing is posted without --live: the default prints what it would do.
 """
@@ -49,6 +51,15 @@ MAX_ACTION_MS = 1500  # waits inside one action, in all
 MIN_INTERVAL_MS = 50
 MAX_INTERVAL_MS = 5000
 NOTHING = "wait"  # the action every profile has: do nothing this tick
+# The answer every question also offers: the game has ended. Picked OVER_IN_A_ROW
+# times running, the loop stops (one frame that looks like an ending is not enough).
+OVER = "game_over"
+OVER_IN_A_ROW = 3
+# With no time limit the loop still ends by itself when it has had nothing to
+# do, or its window has been behind another, for this long: a game that was
+# closed or left alone should not go on costing a decision every half second.
+IDLE_STOP_S = 300.0
+PAUSED_STOP_S = 600.0
 ALLOWED_VERBS = frozenset({"press", "hold", "release", "click", "double", "drag", "move", "wait"})
 # A shortcut can leave the game (Cmd+Q, Alt+Tab, Ctrl+W), so no action holds one of these.
 REFUSED_KEYS = frozenset({"cmd", "rightcmd", "control", "rightcontrol", "option", "rightoption", "fn"})
@@ -187,6 +198,8 @@ def make_profile(
         raise ProfileError("two actions have the same name")
     if not any(a.lines for a in parsed.values()):
         raise ProfileError("the profile needs at least one action that does something")
+    if OVER in parsed:
+        raise ProfileError(f"{OVER} is the answer for a game that has ended: name the action something else")
     parsed.setdefault(NOTHING, Action(NOTHING))
     if len(parsed) > MAX_ACTIONS:
         raise ProfileError(f"at most {MAX_ACTIONS} actions")
@@ -390,9 +403,10 @@ def question(profile: Profile):
         f"Goal: {profile.goal} "
         + (f"{profile.hint} " if profile.hint else "")
         + f"Pick the one action to take at this moment. Actions: {listed}. "
-        f"Act whenever an action fits what the frame shows; pick {NOTHING} only when none does."
+        f"Act whenever an action fits what the frame shows; pick {NOTHING} only when none does. "
+        f"Pick {OVER} only when the game has ended: a game over, defeat, victory or final score screen."
     )
-    return Question("action", "choice", text, options=list(profile.actions))
+    return Question("action", "choice", text, options=[*profile.actions, OVER])
 
 
 @dataclass
@@ -433,19 +447,26 @@ async def play(
     executor,
     killswitch,
     in_front: Callable[[], bool] = lambda: True,
-    seconds: float = 60.0,
+    seconds: float | None = None,
+    idle_s: float | None = IDLE_STOP_S,
     out: Callable[[str], None] = print,
     log: Callable[[dict], None] | None = None,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Any] = asyncio.sleep,
 ) -> PlayResult:
-    """Run the loop until Esc twice, the time limit, or too many failed
-    decisions in a row. Held keys and buttons are released on every way out."""
+    """Run the loop until Esc twice, the game ends (OVER picked OVER_IN_A_ROW
+    times running), nothing was worth doing for `idle_s`, the window stayed
+    behind another for PAUSED_STOP_S, too many decisions failed in a row, or
+    `seconds` passed (None or 0: no time limit). Held keys and buttons are
+    released on every way out."""
     q = question(profile)
     res = PlayResult()
     recent: deque[str] = deque(maxlen=6)
     start = monotonic()
-    deadline = start + seconds
+    deadline = start + seconds if seconds else None
+    useful = start  # when an action other than doing nothing was last picked
+    paused_at: float | None = None
+    over = 0
     failing = 0
     paused = False
     said: set[str] = set()
@@ -455,19 +476,24 @@ async def play(
             if killswitch.stopped:
                 res.stopped = killswitch.reason or "stopped"
                 break
-            if tick >= deadline:
+            if deadline is not None and tick >= deadline:
                 res.stopped = f"time limit ({seconds:g} s)"
                 break
             if not in_front():
                 if not paused:
                     paused = True
+                    paused_at = tick
                     executor.release_all()
                     out("paused: another window is in front (bring the game back, or press Esc twice)")
+                elif paused_at is not None and tick - paused_at >= PAUSED_STOP_S:
+                    res.stopped = f"another window stayed in front for {PAUSED_STOP_S / 60:g} minutes"
+                    break
                 res.paused_ticks += 1
                 await sleep(0.2)
                 continue
             if paused:
                 paused = False
+                useful = tick  # the time away does not count as idle
                 out("resumed")
             try:
                 frame = await asyncio.to_thread(grabber.grab)
@@ -479,7 +505,7 @@ async def play(
                 )
                 decided = monotonic()
                 choice = answers[0].choice if answers else None
-                if choice not in profile.actions:
+                if choice != OVER and choice not in profile.actions:
                     raise ValueError("the decision model named no action of the profile")
             except Exception as exc:  # a failed decision is a skipped tick, never an action
                 failing += 1
@@ -499,6 +525,20 @@ async def play(
             res.decide_ms.append((decided - grabbed) * 1000)
             res.chosen[choice] += 1
             recent.append(choice)
+            if choice == OVER:
+                over += 1
+                out(f"{decided - start:6.1f}s  {choice:<10} {(decided - grabbed) * 1000:5.0f} ms")
+                if over >= OVER_IN_A_ROW:
+                    res.stopped = "the game is over"
+                    break
+                await sleep(max(0.0, profile.interval_ms / 1000 - (monotonic() - tick)))
+                continue
+            over = 0
+            if choice != NOTHING:
+                useful = decided
+            elif idle_s and decided - useful >= idle_s:
+                res.stopped = f"nothing to do for {idle_s / 60:g} minutes"
+                break
             action = profile.actions[choice]
             ran = ""
             # The decision took time: check again before anything is posted.
@@ -714,7 +754,8 @@ async def run_cli(args, cfg, *, out: Callable[[str], None] = print) -> int:
             return 2
         rect = rect.inside(profile.area)
         app = front.app_name(target[1]) or "the window in front"
-        out(f"playing in {app}: {rect.w:.0f} x {rect.h:.0f} at {rect.x:.0f},{rect.y:.0f}, up to {args.seconds:g} s")
+        limit = f"up to {args.seconds:g} s" if args.seconds else "until the game ends"
+        out(f"playing in {app}: {rect.w:.0f} x {rect.h:.0f} at {rect.x:.0f},{rect.y:.0f}, {limit}")
         grabber = Grabber(backend, rect, clock, max_edge=args.max_edge, keep=args.save_frames)
         killswitch = KillSwitch()
         executor = Executor(make_input_backend(live), clock, killswitch, live=live)
@@ -794,7 +835,6 @@ PLAY_REQUEST = re.compile(
     r"|\bўйин\w*\b[^.?!]{0,40}\b(?:ўйна\w*|бошқар\w*)",
     re.I,
 )
-PLAY_SECONDS = 180.0  # how long one "play this game" runs before it stops by itself
 FREEFALL_BUNDLE = "ai.freefall.app"
 _TITLE_COUNT = re.compile(r"^\(\d+\)\s*")  # "(9) Claw Master - YouTube": unread counts
 _TITLE_SPLIT = re.compile(r"\s+[-–—|:·]\s+")
@@ -876,7 +916,7 @@ async def run_for_app(
     *,
     mode: str,
     say: Callable[[str], Any],
-    seconds: float = PLAY_SECONDS,
+    seconds: float | None = None,
     front=None,
     backend=None,
     decider=None,
@@ -947,9 +987,9 @@ async def run_for_app(
     killswitch = KillSwitch()
     executor = Executor(input_backend or make_input_backend(live), clock, killswitch, live=live)
     await say(
-        f"Playing {name} for up to {seconds:g} seconds. Esc twice stops it."
+        f"Playing {name} until it ends. Esc twice stops it."
         if live
-        else f"Dry run of {name}: I only pick the actions, nothing is pressed."
+        else f"Dry run of {name}: I only pick the actions, nothing is pressed. Esc twice stops it."
     )
     result = await play(
         profile,

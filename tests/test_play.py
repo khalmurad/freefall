@@ -275,7 +275,7 @@ class Clock:
         self.t += s
 
 
-def run(decider, *, seconds=1.0, in_front=lambda: True, killswitch=None, p=None):
+def run(decider, *, seconds=1.0, in_front=lambda: True, killswitch=None, p=None, idle_s=play.IDLE_STOP_S):
     killswitch = killswitch or KillSwitch()
     backend = DryRunBackend()
     executor = Executor(backend, SessionClock(), killswitch, live=True)
@@ -293,6 +293,7 @@ def run(decider, *, seconds=1.0, in_front=lambda: True, killswitch=None, p=None)
             killswitch=killswitch,
             in_front=in_front,
             seconds=seconds,
+            idle_s=idle_s,
             out=said.append,
             monotonic=clock.now,
             sleep=clock.sleep,
@@ -320,7 +321,7 @@ def test_each_decision_runs_its_action_and_sees_one_frame():
     assert result.chosen["left"] == 2 and result.chosen["drop"] == 1 and result.acted == 3
     assert result.stopped.startswith("time limit")
     q, text, images = decider.calls[3]
-    assert images == 1 and q.kind == "choice" and q.options == ["left", "right", "drop", "wait"]
+    assert images == 1 and q.kind == "choice" and q.options == ["left", "right", "drop", "wait", "game_over"]
     assert "Grab a prize" in q.instructions and "left = press left" in q.instructions
     assert text == "Recent actions, oldest first: left, left, drop"
     assert any("left" in line and "ms" in line for line in said)
@@ -372,6 +373,35 @@ def test_an_answer_outside_the_profile_is_a_failed_decision():
     result, backend, _, _ = run(Script(["quit", "left"]), seconds=0.3)
     assert result.failures == 1 and result.chosen["left"] >= 1
     assert ("key_down", "left") in keys(backend)
+
+
+def test_with_no_time_limit_it_plays_until_the_game_is_over():
+    # One frame that looks like an ending is not the end; three running are.
+    decider = Script(["left", "game_over", "left", "left", "game_over", "game_over", "game_over", "left"])
+    result, backend, said, executor = run(decider, seconds=None)
+    assert result.stopped == "the game is over" and len(decider.calls) == 7
+    assert result.chosen["left"] == 3 and result.chosen["game_over"] == 4
+    assert keys(backend).count(("key_down", "left")) == 3 and executor.held.keys == []
+
+
+def test_with_no_time_limit_a_game_with_nothing_to_do_ends_by_itself():
+    result, backend, _, _ = run(Script(["left", "wait"]), seconds=None, idle_s=2.0)
+    assert result.stopped == "nothing to do for 0.0333333 minutes"
+    assert keys(backend) == [("key_down", "left"), ("key_up", "left")]
+    assert 2.0 <= result.seconds < 4.0
+
+
+def test_a_window_left_behind_another_ends_the_game(monkeypatch):
+    monkeypatch.setattr(play, "PAUSED_STOP_S", 3.0)
+    decider = Script(["left"])
+    result, _, said, _ = run(decider, seconds=None, in_front=lambda: False)
+    assert decider.calls == [] and "another window stayed in front" in result.stopped
+    assert sum(line.startswith("paused") for line in said) == 1
+
+
+def test_game_over_is_not_a_name_for_an_action():
+    with pytest.raises(play.ProfileError, match="game_over"):
+        play.make_profile("Win.", {"game_over": "press a", "tap": "click 500 500"})
 
 
 def test_the_summary_names_speed_and_choices():
@@ -515,7 +545,7 @@ def test_the_app_plays_a_saved_game_in_drive(tmp_path, monkeypatch):
     (found, result), said, args = for_app(tmp_path, monkeypatch)
     assert result.ticks >= 1 and result.chosen["left"] == result.ticks
     assert ("key_down", "left") in keys(args["input_backend"])
-    assert said == ["Playing Claw Master for up to 0.4 seconds. Esc twice stops it."]
+    assert said == ["Playing Claw Master until it ends. Esc twice stops it."]
 
 
 def test_the_app_only_shows_its_choices_in_dry_run(tmp_path, monkeypatch):
@@ -612,8 +642,8 @@ def test_play_this_game_in_the_app_runs_the_game_loop():
 
     async def fake(cfg, *, mode, say, **kw):
         calls.append(mode)
-        await say("Playing Claw Master for up to 180 seconds. Esc twice stops it.")
-        result = play.PlayResult(ticks=12, acted=5, seconds=8.0, stopped="time limit (180 s)")
+        await say("Playing Claw Master until it ends. Esc twice stops it.")
+        result = play.PlayResult(ticks=12, acted=5, seconds=8.0, stopped="the game is over")
         result.decide_ms, result.grab_ms = [400.0] * 12, [100.0] * 12
         result.chosen.update({"left": 5, "wait": 7})
         return profile(), result
@@ -623,7 +653,7 @@ def test_play_this_game_in_the_app_runs_the_game_loop():
     assert described["state"] == "done" and status == "Listening"
     assert notes[0].startswith("Playing Claw Master") and any("12 decisions" in n for n in notes)
     says = [c.kwargs["text"] for c in emitted if c.args[:1] == ("say",)]
-    assert says[0].startswith("Playing Claw Master") and says[-1].startswith("Stopped playing (time limit")
+    assert says[0].startswith("Playing Claw Master") and says[-1].startswith("Stopped playing (the game is over)")
 
 
 def test_a_refused_game_says_why_and_ends_the_task():

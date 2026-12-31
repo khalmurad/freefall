@@ -1990,7 +1990,12 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--auto", action="store_true", help="let the planner look at the game once and write the profile")
     pl.add_argument("--save", metavar="FILE", help="write the profile that is played to FILE")
     pl.add_argument("--interval-ms", type=int, help="milliseconds between decisions (overrides the profile)")
-    pl.add_argument("--seconds", type=float, default=60.0, help="stop after this long (default 60)")
+    pl.add_argument(
+        "--seconds",
+        type=float,
+        default=60.0,
+        help="stop after this long (default 60); 0 = no limit: until the game ends, Esc twice, or 5 idle minutes",
+    )
     pl.add_argument("--delay", type=float, default=4.0, help="seconds to bring the game to the front (default 4)")
     pl.add_argument("--region", metavar="X,Y,W,H", help="the game's rectangle on screen, instead of the front window")
     pl.add_argument(
