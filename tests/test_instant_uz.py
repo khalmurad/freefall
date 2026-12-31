@@ -86,3 +86,101 @@ def test_browser_shortcuts_still_need_a_browser_in_front():
 def test_a_short_name_keeps_its_ending():
     assert instant_uz.english("Mini och") == "open Mini"
     assert instant_uz.english("Safarini och") == "open Safari"
+
+
+# ------------------------------------------------------------------ kinds of app
+
+DEFAULTS = {
+    "browser": "Yandex",
+    "mail": "Spark",
+    "music": "Music",
+    "video": "IINA",
+    "pdf": "Preview",
+    "calendar": "Fantastical",
+}
+
+
+def opened(text, resolver=DEFAULTS.get):
+    i = instant.match(text, last_scroll=None, now=0.0, platform="macos", app="Yandex", default_app=resolver)
+    return i.text if i is not None and i.kind == "open" else None
+
+
+@pytest.mark.parametrize(
+    "said, app",
+    [
+        ("Brauzerni och.", "Yandex"),
+        ("open the browser", "Yandex"),
+        ("open my web browser", "Yandex"),
+        ("Pochtani och", "Spark"),
+        ("open the email client", "Spark"),
+        ("Musiqani och", "Music"),
+        ("Video pleyerni och", "IINA"),
+        ("PDF o'quvchini och", "Preview"),
+        ("Taqvimni och", "Fantastical"),
+    ],
+)
+def test_a_kind_of_app_opens_the_default_one(said, app):
+    assert opened(said) == app
+
+
+@pytest.mark.parametrize(
+    "said, app",
+    [
+        ("Safari'ni och", "Safari"),
+        ("Yandex'ni och", "Yandex"),
+        ("Google Chrome'ni och", "Google Chrome"),
+        ("Firefox brauzerini och", "Firefox"),
+        ("Yandex brauzerni och", "Yandex"),
+        ("open Safari", "Safari"),
+        ("open Mail", "Mail"),  # an app's own name, even when the default mail app is another
+        ("open Music", "Music"),
+        ("open Calendar", "Calendar"),
+        ("Kalkulyatorni och", "Calculator"),
+    ],
+)
+def test_a_named_app_is_the_one_that_opens(said, app):
+    assert opened(said) == app
+
+
+def test_without_a_default_the_words_go_on_as_before():
+    # A brain on another machine, or a system that names no default: the kind
+    # word is opened as a name, finds no app, and the planner takes it.
+    assert opened("open the browser", None) == "browser"
+    assert opened("open the browser", lambda kind: None) == "browser"
+    assert opened("Brauzerni och", None) == "browser"
+
+
+def test_every_uzbek_kind_is_a_kind_the_system_can_be_asked_for():
+    from freefall import default_apps
+
+    assert {default_apps.kind_of(v) for v in instant_uz.KINDS.values()} <= set(default_apps.KINDS)
+    assert default_apps.kind_of("Mail") is None and default_apps.kind_of("the Browser") == "browser"
+    assert default_apps.default_app("no such kind") is None
+
+
+def test_the_session_asks_this_computer_only_for_its_own_app(monkeypatch):
+    import asyncio
+
+    from freefall.config import Config
+    from freefall.server.session import Session
+
+    seen = []
+
+    def match(text, **kw):
+        seen.append(kw.get("default_app"))
+        return None
+
+    async def run(owner, local):
+        s = Session(Config())
+        s.owner = owner
+        s.local = local
+        monkeypatch.setattr(instant, "match", match)
+        try:
+            await s.start("open the browser", user=True)
+        except Exception:  # noqa: BLE001  no key for the planner here
+            pass
+        await s.close()
+
+    asyncio.run(run(True, False))
+    asyncio.run(run(False, False))
+    assert seen[0] is not None and seen[-1] is None

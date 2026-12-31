@@ -38,6 +38,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 from urllib.parse import quote_plus
 
 from .act.keys import parse_combo
@@ -318,6 +319,7 @@ def match(
     platform: str | None = None,
     app: str | None = None,
     home: Path | None = None,
+    default_app: Callable[[str], str | None] | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -329,6 +331,9 @@ def match(
     tab match only when it is a known browser (BROWSER_ONLY).
     `home` is the user's home folder on a Mac (None: not known): "open my
     Projects folder" then opens ~/Projects when that folder exists.
+    `default_app` names this computer's default app for a kind of app
+    (default_apps.default_app; None: not known, a brain on another machine):
+    "open the browser" then opens the default browser, not an app of that name.
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
@@ -444,6 +449,12 @@ def match(
             # and a home folder ("Music", "Home"), the folder only for
             # "<name> folder" (OpenTarget.resolve): keep the word.
             return Intent("open", text=f"{name} folder", local=True)
+        if default_app is not None and not is_folder:
+            from .default_apps import kind_of
+
+            # "open the browser": the default one, not every one the planner can name.
+            if (kind := kind_of(name)) is not None and (chosen := default_app(kind)):
+                return Intent("open", text=chosen, local=True)
         return Intent("open", text=name, local=is_app or is_folder)
 
     # "switch to Safari": the app, as `open` (it opens the app or switches

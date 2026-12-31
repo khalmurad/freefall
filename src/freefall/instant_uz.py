@@ -26,19 +26,43 @@ APPS = {
     "hisoblagich": "Calculator",
     "eslatmalar": "Reminders",
     "qaydlar": "Notes",
-    "taqvim": "Calendar",
-    "kalendar": "Calendar",
-    "pochta": "Mail",
     "xabarlar": "Messages",
-    "musiqa": "Music",
     "rasmlar": "Photos",
     "fotolar": "Photos",
-    "xaritalar": "Maps",
-    "xarita": "Maps",
     "soat": "Clock",
     "ob-havo": "Weather",
     "kitoblar": "Books",
     "kontaktlar": "Contacts",
+}
+# Uzbek words for a kind of app, not one app: the English kind word that
+# default_apps.kind_of reads, so the computer's default for it opens
+# ("brauzerni och" opens the default browser, not every browser).
+KINDS = {
+    "brauzer": "browser",
+    "veb brauzer": "browser",
+    "veb-brauzer": "browser",
+    "internet": "browser",
+    "pochta": "email client",
+    "elektron pochta": "email client",
+    "email": "email client",
+    "taqvim": "default calendar",
+    "kalendar": "default calendar",
+    "xarita": "default maps",
+    "xaritalar": "default maps",
+    "musiqa": "music player",
+    "musiqa pleyer": "music player",
+    "musiqa pleyeri": "music player",
+    "pleyer": "music player",
+    "video": "video player",
+    "video pleyer": "video player",
+    "video pleyeri": "video player",
+    "rasm ko'ruvchi": "image viewer",
+    "pdf": "pdf reader",
+    "pdf o'quvchi": "pdf reader",
+    "matn muharriri": "text editor",
+    "hujjat muharriri": "word processor",
+    "jadval": "spreadsheet editor",
+    "jadval dasturi": "spreadsheet editor",
 }
 SETTINGS = {"sozlamalar", "sozlamalarni", "tizim sozlamalari", "tizim sozlamalarini"}
 _FOLD = str.maketrans({"ö": "o'", "Ö": "O'", "ğ": "g'", "Ğ": "G'", "’": "'", "ʻ": "'", "‘": "'", "ʼ": "'", "`": "'"})
@@ -48,7 +72,8 @@ _OPEN = re.compile(
     r"^(?P<name>.+?)\s+(?:och(?:ing|gin)?|ochib\s+ber(?:ing)?|ishga\s+tushir(?:ing)?)$",
     re.I,
 )
-_KIND = re.compile(r"\s+(?:ilova|dastur|programma)(?:si)?(?:ni)?$", re.I)
+# "Telegram ilovasini", "Firefox brauzerini": the word after a name says what it is.
+_KIND = re.compile(r"\s+(?:ilova|dastur|programma|brauzer)(?:s?i)?(?:ni)?$", re.I)
 _CASE = re.compile(r"'?ni$", re.I)
 # A name that points at something on screen, or a second step, is not an app.
 _NOT_A_NAME = re.compile(r"^(?:shu|bu|o'sha|mana|uni|buni|shuni|hammasi)\b|\b(?:va|keyin|so'ng)\b|[,;]", re.I)
@@ -97,6 +122,8 @@ def _app(name: str, platform: str | None) -> str | None:
     if low in SETTINGS or bare in SETTINGS:
         return "System Settings" if (platform or "macos").lower().startswith("mac") else "Settings"
     for spoken in (bare, low):
+        if spoken in KINDS:
+            return KINDS[spoken]
         if spoken in APPS:
             return APPS[spoken]
     # "Safarini", "Telegram'ni": the name without its case ending, kept as

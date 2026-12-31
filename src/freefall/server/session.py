@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from io import BytesIO
 from pathlib import Path
 
-from .. import __version__, draw, instant, play
+from .. import __version__, default_apps, draw, instant, play
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local, voice_stays_local
@@ -1770,6 +1770,9 @@ class Session:
                 app=app,
                 # Only the Mac client opens a "~/" path.
                 home=Path.home() if resolve_platform(self.platform) == "macos" else None,
+                # "open the browser": this computer's default one, when the
+                # client is on this computer (the app that started this brain).
+                default_app=default_apps.default_app if self.owner or self.local else None,
             )
             if intent is None and (name := instant.button_name(text)) is not None:
                 # "press Save": the one control of that name, else the planner as before.
