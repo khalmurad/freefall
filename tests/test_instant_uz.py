@@ -155,7 +155,6 @@ def test_every_uzbek_kind_is_a_kind_the_system_can_be_asked_for():
 
     assert {default_apps.kind_of(v) for v in instant_uz.KINDS.values()} <= set(default_apps.KINDS)
     assert default_apps.kind_of("Mail") is None and default_apps.kind_of("the Browser") == "browser"
-    assert default_apps.default_app("no such kind") is None
 
 
 def test_the_session_asks_this_computer_only_for_its_own_app(monkeypatch):

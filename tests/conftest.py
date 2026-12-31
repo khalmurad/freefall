@@ -106,6 +106,17 @@ def _no_callers_data_dirs(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_default_apps(monkeypatch: pytest.MonkeyPatch):
+    """ "Open the browser" opens this computer's default browser
+    (default_apps.py): tests never ask the real system, or a developer's
+    default app would answer where a test expects the words as they were
+    said. Tests of the lookup pass their own table (test_instant_uz.py)."""
+    from freefall import default_apps
+
+    monkeypatch.setattr(default_apps, "default_app", lambda kind: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_windows_registry_keys(monkeypatch: pytest.MonkeyPatch):
     """On Windows the brain takes a missing key from the user's environment
     variables in the registry (config.windows_env_value): tests never see
