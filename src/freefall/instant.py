@@ -332,6 +332,10 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
+    # The same commands said in Uzbek (instant_uz.py): matched as their English phrase.
+    from . import instant_uz
+
+    text = instant_uz.english(text, platform) or text
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
     request = _POLITE.sub("", text.strip())
