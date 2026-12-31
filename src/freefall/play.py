@@ -417,6 +417,7 @@ class PlayResult:
     paused_ticks: int = 0
     seconds: float = 0.0
     stopped: str = ""
+    why: str = ""  # over | esc | limit | idle | away | failed, for ENDINGS
     decide_ms: list[float] = field(default_factory=list)
     grab_ms: list[float] = field(default_factory=list)
     chosen: Counter = field(default_factory=Counter)
@@ -475,9 +476,10 @@ async def play(
             tick = monotonic()
             if killswitch.stopped:
                 res.stopped = killswitch.reason or "stopped"
+                res.why = "esc" if "Esc" in res.stopped else ""
                 break
             if deadline is not None and tick >= deadline:
-                res.stopped = f"time limit ({seconds:g} s)"
+                res.stopped, res.why = f"time limit ({seconds:g} s)", "limit"
                 break
             if not in_front():
                 if not paused:
@@ -486,7 +488,7 @@ async def play(
                     executor.release_all()
                     out("paused: another window is in front (bring the game back, or press Esc twice)")
                 elif paused_at is not None and tick - paused_at >= PAUSED_STOP_S:
-                    res.stopped = f"another window stayed in front for {PAUSED_STOP_S / 60:g} minutes"
+                    res.stopped, res.why = f"another window stayed in front for {PAUSED_STOP_S / 60:g} minutes", "away"
                     break
                 res.paused_ticks += 1
                 await sleep(0.2)
@@ -515,7 +517,7 @@ async def play(
                     said.add(why)
                     out(f"decision failed ({why})")
                 if failing >= MAX_FAILURES:
-                    res.stopped = f"{MAX_FAILURES} decisions failed in a row: {why}"
+                    res.stopped, res.why = f"{MAX_FAILURES} decisions failed in a row: {why}", "failed"
                     break
                 await sleep(min(1.0, 0.2 * failing))
                 continue
@@ -529,7 +531,7 @@ async def play(
                 over += 1
                 out(f"{decided - start:6.1f}s  {choice:<10} {(decided - grabbed) * 1000:5.0f} ms")
                 if over >= OVER_IN_A_ROW:
-                    res.stopped = "the game is over"
+                    res.stopped, res.why = "the game is over", "over"
                     break
                 await sleep(max(0.0, profile.interval_ms / 1000 - (monotonic() - tick)))
                 continue
@@ -537,7 +539,7 @@ async def play(
             if choice != NOTHING:
                 useful = decided
             elif idle_s and decided - useful >= idle_s:
-                res.stopped = f"nothing to do for {idle_s / 60:g} minutes"
+                res.stopped, res.why = f"nothing to do for {idle_s / 60:g} minutes", "idle"
                 break
             action = profile.actions[choice]
             ran = ""
@@ -844,6 +846,68 @@ class PlayRefused(Exception):
     """Game mode cannot start, in words for the user."""
 
 
+# What game mode tells the user in the app, in English and, for someone who
+# speaks Uzbek to it (stt_language uz), in Uzbek: the request was spoken in
+# that language, and a refusal nobody can read is a dead end.
+WORDS = {
+    "en": {
+        "needs_drive": "Game mode uses your real mouse and keyboard, so it needs Drive: turn on Settings > Safety > "
+        "Allow Drive mode. In Dry-run it only shows what it would do.",
+        "needs_decider": "Game mode needs a decision model that reads images. Set one in "
+        '~/.config/freefall/config.toml, for example decider = "jev:openrouter:typesafe/jev-1.14".',
+        "needs_desktop": "Game mode needs macOS or Windows.",
+        "needs_owner": "Game mode works in the Freefall app on the computer its brain runs on.",
+        "no_window": "I could not read the window in front. Bring the game to the front and ask again.",
+        "new_game": "I have not played {name} before: looking at it once to set it up.",
+        "no_setup": "I could not work out how {name} is played ({why}).",
+        "saved": "Saved how to play it in {path}. Edit that file if it plays badly.",
+        "playing": "Playing {name} until it ends. Esc twice stops it.",
+        "dry": "Dry run of {name}: I only pick the actions, nothing is pressed. Esc twice stops it.",
+        "stopped": "Stopped playing ({why}): {ticks} decisions.",
+        "not_started": "The game did not start: {why}",
+    },
+    "uz": {
+        "needs_drive": "O'yin rejimi haqiqiy sichqoncha va klaviaturani boshqaradi, shuning uchun Drive kerak: "
+        "Settings > Safety > Allow Drive mode'ni yoqing. Dry-run'da faqat nima qilishini ko'rsatadi.",
+        "needs_decider": "O'yin rejimiga rasmni ko'radigan qaror modeli kerak. Uni "
+        '~/.config/freefall/config.toml faylida yozing, masalan decider = "jev:openrouter:typesafe/jev-1.14".',
+        "needs_desktop": "O'yin rejimi macOS yoki Windows'da ishlaydi.",
+        "needs_owner": "O'yin rejimi miyasi shu kompyuterda ishlayotgan Freefall ilovasida ishlaydi.",
+        "no_window": "Oldindagi oynani o'qiy olmadim. O'yinni oldinga chiqarib, qayta ayting.",
+        "new_game": "{name} o'yinini avval o'ynamaganman: sozlash uchun unga bir marta qarayman.",
+        "no_setup": "{name} qanday o'ynalishini aniqlay olmadim ({why}).",
+        "saved": "Qanday o'ynashni {path} fayliga saqladim. Yomon o'ynasa, shu faylni tahrirlang.",
+        "playing": "{name} o'yinini tugaguncha o'ynayman. To'xtatish: Esc ikki marta.",
+        "dry": "{name}: quruq rejim, faqat amallarni tanlayman, hech narsa bosilmaydi. To'xtatish: Esc ikki marta.",
+        "stopped": "O'yin to'xtadi ({why}): {ticks} ta qaror.",
+        "not_started": "O'yin boshlanmadi: {why}",
+    },
+}
+# Why the loop ended (PlayResult.why), for the same two languages.
+ENDINGS = {
+    "over": ("the game is over", "o'yin tugadi"),
+    "esc": ("Esc twice", "Esc ikki marta bosildi"),
+    "limit": ("time limit", "vaqt chegarasi"),
+    "idle": ("nothing to do for a while", "uzoq vaqt qiladigan ish bo'lmadi"),
+    "away": ("another window stayed in front", "boshqa oyna oldinda qolib ketdi"),
+    "failed": ("the decision model kept failing", "qaror modeli ketma-ket xato berdi"),
+}
+
+
+def words(lang: str | None, key: str, **values: Any) -> str:
+    table = WORDS.get((lang or "en").lower()[:2], WORDS["en"])
+    return table.get(key, WORDS["en"][key]).format(**values)
+
+
+def ending(lang: str | None, result: "PlayResult") -> str:
+    """Why the game stopped, for the user: in their language where the cause
+    is one of the usual ones, else as the loop put it."""
+    pair = ENDINGS.get(result.why)
+    if pair is None:
+        return result.stopped
+    return pair[1] if (lang or "en").lower()[:2] == "uz" else pair[0]
+
+
 def wants_play(text: str) -> bool:
     """A request to play the game on screen ("play this game", "o'yinni o'yna")."""
     return bool(PLAY_REQUEST.search(text or ""))
@@ -937,23 +1001,18 @@ async def run_for_app(
     from .config import split_spec
     from .safety import KillSwitch
 
+    lang = getattr(cfg, "stt_language", "") or "en"
     if mode not in ("drive", "dry-run"):
-        raise PlayRefused(
-            "Game mode uses your real mouse and keyboard, so it needs Drive: turn on Settings > Safety > "
-            "Allow Drive mode and pick Drive. In Dry-run it only shows what it would do."
-        )
+        raise PlayRefused(words(lang, "needs_drive"))
     if decider is None and split_spec(cfg.decider)[0] in ("local", "heuristic", "none"):
-        raise PlayRefused(
-            "Game mode needs a decision model that reads images. Set one in ~/.config/freefall/config.toml, "
-            'for example decider = "jev:openrouter:typesafe/jev-1.14".'
-        )
+        raise PlayRefused(words(lang, "needs_decider"))
     front = front or make_front_app()
     if front is None:
-        raise PlayRefused("Game mode needs macOS or Windows.")
+        raise PlayRefused(words(lang, "needs_desktop"))
     target = await _game_window(front)
     rect = window_rect(target[0]) if target else None
     if target is None or rect is None:
-        raise PlayRefused("I could not read the window in front. Bring the game to the front and ask again.")
+        raise PlayRefused(words(lang, "no_window"))
     app = front.app_name(target[1]) or ""
     title = getattr(front, "window_title", lambda *_: "")(*target) or ""
     name = game_name(title, app)
@@ -973,24 +1032,20 @@ async def run_for_app(
             from .providers import get_provider
 
             provider = get_provider(cfg.provider, cfg)
-        await say(f"I have not played {name} before: looking at it once to set it up.")
+        await say(words(lang, "new_game", name=name))
         look = Grabber(backend, rect, clock, max_edge=1024, jpeg_quality=70)
         try:
             profile = await auto_profile(provider, await asyncio.to_thread(look.grab))
         except ProfileError as exc:
-            raise PlayRefused(f"I could not work out how {name} is played ({exc}).") from None
+            raise PlayRefused(words(lang, "no_setup", name=name, why=exc)) from None
         profile.title = name
         saved = save_profile(profile, folder)
-        await say(f"Saved how to play it in {saved}. Edit that file if it plays badly.")
+        await say(words(lang, "saved", path=saved))
     live = mode == "drive"
     grabber = Grabber(backend, rect.inside(profile.area), clock)
     killswitch = KillSwitch()
     executor = Executor(input_backend or make_input_backend(live), clock, killswitch, live=live)
-    await say(
-        f"Playing {name} until it ends. Esc twice stops it."
-        if live
-        else f"Dry run of {name}: I only pick the actions, nothing is pressed. Esc twice stops it."
-    )
+    await say(words(lang, "playing" if live else "dry", name=name))
     result = await play(
         profile,
         decider=decider,

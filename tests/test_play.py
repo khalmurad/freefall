@@ -696,3 +696,53 @@ def test_only_the_user_in_the_app_starts_game_mode(monkeypatch):
         return called
 
     assert asyncio.run(run()) == []
+
+
+def test_with_drive_allowed_a_game_plays_for_real_from_background():
+    from unittest.mock import AsyncMock
+
+    from freefall.config import Config
+    from freefall.server.session import Session
+
+    async def run(consent, mode):
+        s = Session(Config())
+        s.emit = AsyncMock()
+        s.modes = {"dry-run", "background", "drive", "guide"}
+        s.consent, s.mode = consent, mode
+        seen = []
+
+        async def fake(cfg, *, mode, say, **kw):
+            seen.append(mode)
+            return profile(), play.PlayResult(ticks=1, stopped="the game is over", why="over")
+
+        original, play.run_for_app = play.run_for_app, fake
+        try:
+            await s.start("o'yinni o'yna", user=True)
+            await s.job
+        finally:
+            play.run_for_app = original
+            await s.close()
+        return seen
+
+    assert asyncio.run(run(True, "background")) == ["drive"]
+    assert asyncio.run(run(False, "background")) == ["background"]  # refused there: no Drive consent
+    assert asyncio.run(run(True, "dry-run")) == ["dry-run"]  # Dry-run never presses
+    assert asyncio.run(run(True, "guide")) == ["guide"]
+
+
+def test_someone_who_speaks_uzbek_is_answered_in_uzbek(tmp_path, monkeypatch):
+    from freefall.config import Config
+
+    with pytest.raises(play.PlayRefused, match="Drive kerak"):
+        for_app(tmp_path, monkeypatch, mode="background", cfg=Config(stt_language="uz"))
+    (tmp_path / "claw-master.toml").write_text(profile(interval_ms=100).to_toml(), encoding="utf-8")
+    _, said, _ = for_app(tmp_path, monkeypatch, cfg=Config(stt_language="uz"))
+    assert said == ["Claw Master o'yinini tugaguncha o'ynayman. To'xtatish: Esc ikki marta."]
+    over = play.PlayResult(ticks=3, stopped="the game is over", why="over")
+    assert (
+        play.words("uz", "stopped", why=play.ending("uz", over), ticks=3)
+        == "O'yin to'xtadi (o'yin tugadi): 3 ta qaror."
+    )
+    assert play.ending("en", over) == "the game is over" and play.ending("fr", over) == "the game is over"
+    assert play.ending("uz", play.PlayResult(stopped="something odd")) == "something odd"
+    assert set(play.WORDS["uz"]) == set(play.WORDS["en"])

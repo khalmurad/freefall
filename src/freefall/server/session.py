@@ -2558,11 +2558,18 @@ class Session:
         game window and posts the input itself (play.run_for_app). Only for
         the app that started this brain; a client of a brain on another
         machine has no screen here. Stop and Esc twice cancel the job, and
-        the loop lets go of every held key on its way out."""
+        the loop lets go of every held key on its way out.
+
+        A game takes the real mouse and keyboard, which is what Drive is. So
+        with Drive allowed (the app's consent), the request plays for real
+        from Background too: "play this game" names the game, the one thing
+        input goes to. Dry-run and Guide stay as they are: nothing is pressed."""
+        lang = self.cfg.stt_language
         try:
             self._log_task_start(t.id, instant="play")
             if self.ws is not None and not self.owner:
-                raise play.PlayRefused("Game mode works in the Freefall app on the computer its brain runs on.")
+                raise play.PlayRefused(play.words(lang, "needs_owner"))
+            mode = "drive" if self.mode == "background" and self.consent and "drive" in self.modes else self.mode
             await self.publish_tasks()
             await self.label("Working")
 
@@ -2570,15 +2577,18 @@ class Session:
                 self.tasks.note(text, t.id)
                 await self.emit("say", text=text)
 
-            _, result = await play.run_for_app(self.cfg, mode=self.mode, say=say, **kw)
+            _, result = await play.run_for_app(self.cfg, mode=mode, say=say, **kw)
             for line in result.summary():
                 self.tasks.note(line, t.id)
             log(f"task {t.id} played: {result.ticks} decisions, {result.acted} acted on, {result.stopped}")
             if result.ticks == 0:
                 self.stopped.add(t.id)
-                await self.emit("error", code="play", message=f"The game did not start: {result.stopped}"[:300])
+                why = play.words(lang, "not_started", why=play.ending(lang, result))
+                await self.emit("error", code="play", message=why[:300])
             else:
-                await self.emit("say", text=f"Stopped playing ({result.stopped}): {result.ticks} decisions.")
+                await self.emit(
+                    "say", text=play.words(lang, "stopped", why=play.ending(lang, result), ticks=result.ticks)
+                )
         except play.PlayRefused as exc:
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)
