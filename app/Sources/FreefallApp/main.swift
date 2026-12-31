@@ -439,9 +439,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func show(_ name: String) {
         popover.performClose(nil)
+        // Windows nothing can start without: the one-time Drive step, and the
+        // disclosure, which holds back the brain until it is answered.
+        let mustBeSeen = name == "drive" || name == "disclosure"
         if let w = windows[name] {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate()  // macOS 14 cooperative activation
+            if mustBeSeen { w.orderFrontRegardless() }
             return
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
@@ -468,16 +472,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         w.isReleasedWhenClosed = false
         w.center()
         windows[name] = w
-        if name == "drive" {
-            // The one-time Drive step must be seen: macOS 14 cooperative
-            // activation leaves a new window behind the app in front (seen on
-            // a test Mac with TextEdit and Finder in front), so it floats
-            // above other windows until it is answered or closed.
+        if mustBeSeen {
+            // These must be seen: macOS 14 cooperative activation leaves a new
+            // window behind the app in front (seen on a test Mac with TextEdit
+            // and Finder in front), so it floats above other windows until it
+            // is answered or closed. The disclosure too: a new company to
+            // agree to (a decider set in the config file) left it behind
+            // another app's window at launch, and the app looked dead, with
+            // no brain and nothing in the menu bar saying why.
             w.level = .floating
         }
         w.makeKeyAndOrderFront(nil)
         NSApp.activate()  // macOS 14 cooperative activation
-        if name == "drive" { w.orderFrontRegardless() }
+        if mustBeSeen { w.orderFrontRegardless() }
     }
 }
 
