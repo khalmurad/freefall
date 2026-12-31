@@ -393,3 +393,276 @@ def test_play_names_the_missing_key(capsys, monkeypatch):
     code = main(["play", "--decider", "jev:openrouter:typesafe/jev-1.14", "--goal", "Win.", "--action", "a=press a"])
     assert code == 2
     assert "OPENROUTER_API_KEY" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ from the app
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "O'yinni o'yna.",
+        "Shu o'yinni o'ynab ber",
+        "Öyinni boşqarib ber aytganimni bajar.",
+        "Şu ekrandagi Youtubedagi öyinni öyna va yutib ber.",
+        "Ўйинни ўйна",
+        "play this game",
+        "Play the game for me",
+        "game mode",
+    ],
+)
+def test_a_request_to_play_the_game_is_heard(text):
+    assert play.wants_play(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "O'yinni yop",
+        "Kalkulyatorni och",
+        "play some music",
+        "open the game",
+        "o'yin haqida gapirib ber",
+        "O'yinchoq do'konini qidir",
+        "",
+    ],
+)
+def test_other_requests_are_not_game_mode(text):
+    assert not play.wants_play(text)
+
+
+def test_the_game_is_named_after_its_window_title():
+    assert play.game_name("(9) Claw Master - YouTube, group CLOCKSTER — Yandex", "Yandex") == "Claw Master"
+    assert play.game_name("Solitaire", "Solitaire") == "Solitaire"
+    assert play.game_name("", "Chess") == "Chess" and play.game_name("") == "game"
+    assert play.slug("Claw Master!") == "claw-master" and play.slug("...") == "game"
+
+
+def test_a_saved_profile_is_found_by_the_window_title(tmp_path):
+    (tmp_path / "claw-master.toml").write_text(profile().to_toml(), encoding="utf-8")
+    titled = play.make_profile("Clear the board.", {"tap": "click 500 500"}, title="Bubble Pop")
+    (tmp_path / "anything.toml").write_text(titled.to_toml(), encoding="utf-8")
+    (tmp_path / "broken.toml").write_text("goal = ", encoding="utf-8")
+    path, found = play.find_profile("(9) Claw Master - YouTube — Yandex", tmp_path)
+    assert path.name == "claw-master.toml" and "claw" in found.goal
+    assert play.find_profile("BUBBLE POP 2 | Games", tmp_path)[0].name == "anything.toml"
+    assert play.find_profile("Inbox - Mail", tmp_path) is None
+    assert play.find_profile("", tmp_path) is None and play.find_profile("Claw Master", tmp_path / "none") is None
+
+
+def test_a_new_profile_never_replaces_a_saved_one(tmp_path):
+    p = play.make_profile("Win.", {"tap": "click 500 500"}, title="Claw Master")
+    assert play.save_profile(p, tmp_path).name == "claw-master.toml"
+    assert play.save_profile(p, tmp_path).name == "claw-master-2.toml"
+    assert play.load_profile(tmp_path / "claw-master.toml").title == "Claw Master"
+
+
+class FakeFront:
+    def __init__(self, bundle="ru.yandex.desktop.yandex-browser", title="(9) Claw Master - YouTube — Yandex"):
+        self.bundle, self.title = bundle, title
+
+    def front_window(self):
+        return (42, 7)
+
+    def bundle_id(self, pid):
+        return self.bundle
+
+    def app_name(self, pid):
+        return "Yandex"
+
+    def window_title(self, win, pid):
+        return self.title
+
+
+class FakeProvider:
+    name = "fake:planner"
+
+    def __init__(self, reply):
+        self.reply, self.seen = reply, []
+
+    async def stream(self, messages, *, images=(), tools=(), max_tokens=800):
+        self.seen.append((messages, len(images)))
+        yield self.reply
+
+
+def for_app(tmp_path, monkeypatch, **kw):
+    monkeypatch.setattr(play, "window_rect", lambda win: play.Rect(0, 30, 1440, 870))
+    monkeypatch.setattr("freefall.capture.displays.list_displays", lambda: [DISPLAY])
+    said = []
+
+    async def say(text):
+        said.append(text)
+
+    args = dict(
+        mode="drive",
+        say=say,
+        seconds=0.4,
+        front=FakeFront(),
+        backend=FakeBackend("screencapturekit"),
+        decider=Script(["left"]),
+        input_backend=DryRunBackend(),
+        folder=tmp_path,
+    )
+    from freefall.config import Config
+
+    cfg = kw.pop("cfg", None) or Config()
+    args.update(kw)
+    return asyncio.run(play.run_for_app(cfg, **args)), said, args
+
+
+def test_the_app_plays_a_saved_game_in_drive(tmp_path, monkeypatch):
+    (tmp_path / "claw-master.toml").write_text(profile(interval_ms=100).to_toml(), encoding="utf-8")
+    (found, result), said, args = for_app(tmp_path, monkeypatch)
+    assert result.ticks >= 1 and result.chosen["left"] == result.ticks
+    assert ("key_down", "left") in keys(args["input_backend"])
+    assert said == ["Playing Claw Master for up to 0.4 seconds. Esc twice stops it."]
+
+
+def test_the_app_only_shows_its_choices_in_dry_run(tmp_path, monkeypatch):
+    (tmp_path / "claw-master.toml").write_text(profile(interval_ms=100).to_toml(), encoding="utf-8")
+    (_, result), said, _ = for_app(tmp_path, monkeypatch, mode="dry-run")
+    assert result.ticks >= 1 and said[-1].startswith("Dry run of Claw Master")
+
+
+@pytest.mark.parametrize("mode", ["background", "guide"])
+def test_the_app_refuses_game_mode_outside_drive(tmp_path, monkeypatch, mode):
+    with pytest.raises(play.PlayRefused, match="needs Drive"):
+        for_app(tmp_path, monkeypatch, mode=mode)
+
+
+def test_the_app_refuses_game_mode_with_the_offline_checker(tmp_path, monkeypatch):
+    from freefall.config import Config
+
+    # What an app-started brain is left with when its decider has no key (cli.serve_notes).
+    with pytest.raises(play.PlayRefused, match="reads images"):
+        for_app(tmp_path, monkeypatch, decider=None, cfg=Config(decider="local"))
+
+
+def test_a_game_not_played_before_is_set_up_once_and_saved(tmp_path, monkeypatch):
+    planner = FakeProvider("goal: Pop the bubbles.\narea: 0 0 720 435\naction tap: click 500 500\n")
+    (found, result), said, args = for_app(
+        tmp_path, monkeypatch, provider=planner, front=FakeFront(title="Bubble Pop - Games"), decider=Script(["tap"])
+    )
+    assert found.title == "Bubble Pop" and found.area is not None and result.chosen["tap"] >= 1
+    assert len(planner.seen) == 1 and planner.seen[0][1] == 1  # one screenshot, once
+    saved = tmp_path / "bubble-pop.toml"
+    assert saved.exists() and play.load_profile(saved).title == "Bubble Pop"
+    assert said[0].startswith("I have not played Bubble Pop before") and str(saved) in said[1]
+    # The next time the saved file is used and the planner is not asked.
+    for_app(
+        tmp_path, monkeypatch, provider=planner, front=FakeFront(title="Bubble Pop - Games"), decider=Script(["tap"])
+    )
+    assert len(planner.seen) == 1
+
+
+def test_a_setup_the_planner_gets_wrong_is_refused_in_words(tmp_path, monkeypatch):
+    with pytest.raises(play.PlayRefused, match="could not work out how Bubble Pop is played"):
+        for_app(tmp_path, monkeypatch, provider=FakeProvider("no idea"), front=FakeFront(title="Bubble Pop"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_freefalls_own_window_in_front_is_not_a_game(tmp_path, monkeypatch):
+    front = FakeFront(bundle="ai.freefall.app")
+    assert asyncio.run(play._game_window(front, 0.0)) is None
+    assert asyncio.run(play._game_window(FakeFront(), 0.0)) == (42, 7)
+    real = play._game_window
+
+    async def at_once(front, wait_s=3.0):
+        return await real(front, 0.0)
+
+    monkeypatch.setattr(play, "_game_window", at_once)
+    with pytest.raises(play.PlayRefused, match="Bring the game to the front"):
+        for_app(tmp_path, monkeypatch, front=front)
+
+
+# ------------------------------------------------------------------ the session
+
+
+def session_run(text, fake, *, user=True, mode=None, stop_after=None):
+    from unittest.mock import AsyncMock
+
+    from freefall.config import Config
+    from freefall.server.session import Session
+
+    async def run():
+        s = Session(Config())
+        s.emit = AsyncMock()
+        if mode:
+            s.mode = mode
+        original = play.run_for_app
+        play.run_for_app = fake
+        try:
+            described = await s.start(text, user=user)
+            if stop_after is not None:
+                await asyncio.sleep(stop_after)
+                await s.stop()
+            else:
+                await s.job
+            task = s.tasks.get(described["task_id"])
+            return s.describe(task), s.tasks.notes(task.id), s.emit.await_args_list, s.status
+        finally:
+            play.run_for_app = original
+            await s.close()
+
+    return asyncio.run(run())
+
+
+def test_play_this_game_in_the_app_runs_the_game_loop():
+    calls = []
+
+    async def fake(cfg, *, mode, say, **kw):
+        calls.append(mode)
+        await say("Playing Claw Master for up to 180 seconds. Esc twice stops it.")
+        result = play.PlayResult(ticks=12, acted=5, seconds=8.0, stopped="time limit (180 s)")
+        result.decide_ms, result.grab_ms = [400.0] * 12, [100.0] * 12
+        result.chosen.update({"left": 5, "wait": 7})
+        return profile(), result
+
+    described, notes, emitted, status = session_run("O'yinni o'yna", fake)
+    assert calls == ["dry-run"]  # the session's mode decides whether anything is pressed
+    assert described["state"] == "done" and status == "Listening"
+    assert notes[0].startswith("Playing Claw Master") and any("12 decisions" in n for n in notes)
+    says = [c.kwargs["text"] for c in emitted if c.args[:1] == ("say",)]
+    assert says[0].startswith("Playing Claw Master") and says[-1].startswith("Stopped playing (time limit")
+
+
+def test_a_refused_game_says_why_and_ends_the_task():
+    async def fake(cfg, *, mode, say, **kw):
+        raise play.PlayRefused("Game mode uses your real mouse and keyboard, so it needs Drive.")
+
+    described, notes, emitted, _ = session_run("play this game", fake)
+    assert described["state"] == "stopped" and notes == [
+        "Game mode uses your real mouse and keyboard, so it needs Drive."
+    ]
+    assert any(c.args[:1] == ("error",) and c.kwargs["code"] == "play" for c in emitted)
+
+
+def test_stop_ends_a_game_being_played():
+    started = asyncio.Event()
+
+    async def fake(cfg, *, mode, say, **kw):
+        started.set()
+        await asyncio.Event().wait()
+
+    described, notes, _, status = session_run("play this game", fake, stop_after=0.05)
+    assert described["state"] == "stopped" and status == "Paused"
+    assert notes == ["User stopped the task"]
+
+
+def test_only_the_user_in_the_app_starts_game_mode(monkeypatch):
+    from freefall.config import Config
+    from freefall.server.session import MissingKey, Session
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    async def run():
+        s = Session(Config())
+        called = []
+        s.start_play = lambda *a, **k: called.append(a)
+        # An MCP caller's "play this game" goes to the planner, which has no key here.
+        with pytest.raises(MissingKey):
+            await s.start("play this game", user=False)
+        await s.close()
+        return called
+
+    assert asyncio.run(run()) == []

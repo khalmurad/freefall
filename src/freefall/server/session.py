@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from io import BytesIO
 from pathlib import Path
 
-from .. import __version__, draw, instant
+from .. import __version__, draw, instant, play
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local, voice_stays_local
@@ -1754,6 +1754,9 @@ class Session:
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
+        if routine is None and key is None and provider is None and user and play.wants_play(text):
+            # "Play this game": the fast game loop (play.py), not the planner.
+            return self.start_play(text, mode, user=user)
         if routine is None and key is None and provider is None:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
@@ -2537,6 +2540,59 @@ class Session:
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
         return self.describe(t)
+
+    def start_play(self, text, mode=None, user=False):
+        """Game mode ("play this game", play.py) as a task of its own."""
+        self.mode = mode or self.mode
+        t = self.tasks.add(text, activate=True)
+        if user:
+            self.user_tasks.add(t.id)
+        self.stopped.discard(t.id)
+        self.asked.discard(t.id)
+        self.current = t.id
+        self.job = asyncio.create_task(self.run_play(t))
+        return self.describe(t)
+
+    async def run_play(self, t, **kw):
+        """The game loop runs in this brain, on this computer: it captures the
+        game window and posts the input itself (play.run_for_app). Only for
+        the app that started this brain; a client of a brain on another
+        machine has no screen here. Stop and Esc twice cancel the job, and
+        the loop lets go of every held key on its way out."""
+        try:
+            self._log_task_start(t.id, instant="play")
+            if self.ws is not None and not self.owner:
+                raise play.PlayRefused("Game mode works in the Freefall app on the computer its brain runs on.")
+            await self.publish_tasks()
+            await self.label("Working")
+
+            async def say(text):
+                self.tasks.note(text, t.id)
+                await self.emit("say", text=text)
+
+            _, result = await play.run_for_app(self.cfg, mode=self.mode, say=say, **kw)
+            for line in result.summary():
+                self.tasks.note(line, t.id)
+            log(f"task {t.id} played: {result.ticks} decisions, {result.acted} acted on, {result.stopped}")
+            if result.ticks == 0:
+                self.stopped.add(t.id)
+                await self.emit("error", code="play", message=f"The game did not start: {result.stopped}"[:300])
+            else:
+                await self.emit("say", text=f"Stopped playing ({result.stopped}): {result.ticks} decisions.")
+        except play.PlayRefused as exc:
+            self.stopped.add(t.id)
+            self.tasks.note(str(exc), t.id)
+            log(f"task {t.id} stopped: game mode could not start")
+            await self.emit("error", code="play", message=str(exc)[:300])
+        except asyncio.CancelledError:
+            await self._cancelled_job(t)
+            raise
+        except Exception as exc:
+            await self.task_crashed(t, exc)
+        self.tasks.done(t.id)
+        self.current = None
+        await self.publish_tasks()
+        await self.label("Listening")
 
     async def pointer_px(self, frame):
         """The pointer sent with this request (push to talk), in `frame`

@@ -105,12 +105,16 @@ class Profile:
     # The game inside the window, as x0 y0 x1 y1 on the 0..1000 grid of the
     # window (a game in a browser tab); None = the whole window.
     area: tuple[int, int, int, int] | None = None
+    # Words of the window title this profile is for ("Claw Master"): how the
+    # app finds it for "play this game". Empty: the file's name is used.
+    title: str = ""
 
     def to_toml(self) -> str:
         def s(text: str) -> str:
             return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
-        out = [f"goal = {s(self.goal)}", f"interval_ms = {self.interval_ms}"]
+        out = [f"title = {s(self.title)}"] if self.title else []
+        out += [f"goal = {s(self.goal)}", f"interval_ms = {self.interval_ms}"]
         if self.hint:
             out.append(f"hint = {s(self.hint)}")
         if self.area:
@@ -171,6 +175,7 @@ def make_profile(
     interval_ms: int = 300,
     hint: str = "",
     area: Any = None,
+    title: str = "",
 ) -> Profile:
     goal = " ".join(str(goal).split())
     if not goal:
@@ -191,7 +196,7 @@ def make_profile(
         raise ProfileError("interval_ms: a number of milliseconds") from None
     if not MIN_INTERVAL_MS <= interval <= MAX_INTERVAL_MS:
         raise ProfileError(f"interval_ms: between {MIN_INTERVAL_MS} and {MAX_INTERVAL_MS}")
-    return Profile(goal, parsed, interval, " ".join(str(hint).split()), _area(area))
+    return Profile(goal, parsed, interval, " ".join(str(hint).split()), _area(area), " ".join(str(title).split())[:80])
 
 
 def load_profile(path: str | Path) -> Profile:
@@ -210,6 +215,7 @@ def load_profile(path: str | Path) -> Profile:
         interval_ms=data.get("interval_ms", 300),
         hint=data.get("hint", ""),
         area=data.get("area"),
+        title=data.get("title", ""),
     )
 
 
@@ -769,3 +775,190 @@ async def run_cli(args, cfg, *, out: Callable[[str], None] = print) -> int:
         if monitor is not None:
             monitor.stop()
         await aclose_all()
+
+
+# ------------------------------------------------------------------ from the app
+# "Play this game", said or typed in the app, starts the same loop in the brain
+# the app runs on this computer: the brain captures the game window and posts
+# the input itself, since a round trip to the client for every frame and every
+# key would cost the speed this mode is for.
+
+_UZ_O = "(?:ö|o['’ʻ‘`ʼ]?)"
+_UZ_SH = "(?:ş|sh)"
+PLAY_REQUEST = re.compile(
+    r"\b(?:play|start playing|keep playing)\b[^.?!]{0,40}\bgame\b"
+    r"|\bgame mode\b"
+    # Uzbek: "o'yinni o'yna", "shu o'yinni o'ynab ber", "o'yinni boshqar", in the
+    # Latin of either alphabet and in Cyrillic.
+    rf"|\b{_UZ_O}yin\w*\b[^.?!]{{0,40}}\b(?:{_UZ_O}yna\w*|bo{_UZ_SH}qar\w*)"
+    r"|\bўйин\w*\b[^.?!]{0,40}\b(?:ўйна\w*|бошқар\w*)",
+    re.I,
+)
+PLAY_SECONDS = 180.0  # how long one "play this game" runs before it stops by itself
+FREEFALL_BUNDLE = "ai.freefall.app"
+_TITLE_COUNT = re.compile(r"^\(\d+\)\s*")  # "(9) Claw Master - YouTube": unread counts
+_TITLE_SPLIT = re.compile(r"\s+[-–—|:·]\s+")
+
+
+class PlayRefused(Exception):
+    """Game mode cannot start, in words for the user."""
+
+
+def wants_play(text: str) -> bool:
+    """A request to play the game on screen ("play this game", "o'yinni o'yna")."""
+    return bool(PLAY_REQUEST.search(text or ""))
+
+
+def games_dir() -> Path:
+    """Where profiles the app plays by window title live, one TOML file each."""
+    return Path.home() / ".config" / "freefall" / "games"
+
+
+def game_name(title: str, app: str = "") -> str:
+    """The game's name from a window title: its first part, without an unread
+    count ("(9) Claw Master - YouTube — Yandex" -> "Claw Master")."""
+    first = _TITLE_SPLIT.split(_TITLE_COUNT.sub("", (title or "").strip()))[0].strip()
+    return (first or app or "game")[:60]
+
+
+def slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "game"
+
+
+def find_profile(title: str, folder: Path | None = None) -> tuple[Path, Profile] | None:
+    """The saved profile for a window title: the first file whose `title`
+    (or, without one, whose name: claw-master.toml -> "claw master") is in the
+    title. A file that does not load is skipped."""
+    folder = folder or games_dir()
+    shown = " ".join((title or "").lower().split())
+    if not shown or not folder.is_dir():
+        return None
+    for path in sorted(folder.glob("*.toml")):
+        try:
+            profile = load_profile(path)
+        except ProfileError:
+            continue
+        key = " ".join((profile.title or path.stem.replace("-", " ").replace("_", " ")).lower().split())
+        if len(key) >= 3 and key in shown:
+            return path, profile
+    return None
+
+
+def save_profile(profile: Profile, folder: Path | None = None) -> Path:
+    """Write a new profile file named after its title; never over another one."""
+    folder = folder or games_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    base = slug(profile.title or "game")
+    path = folder / f"{base}.toml"
+    n = 2
+    while path.exists():
+        path = folder / f"{base}-{n}.toml"
+        n += 1
+    path.write_text(profile.to_toml(), encoding="utf-8")
+    return path
+
+
+async def _game_window(front, wait_s: float = 3.0):
+    """The window in front that is not Freefall's own (a request typed in the
+    popover leaves the popover in front for a moment)."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        target = _front_window(front)
+        if target is not None and (front.bundle_id(target[1]) or "").lower() != FREEFALL_BUNDLE:
+            return target
+        if time.monotonic() >= deadline:
+            return None
+        await asyncio.sleep(0.2)
+
+
+async def run_for_app(
+    cfg,
+    *,
+    mode: str,
+    say: Callable[[str], Any],
+    seconds: float = PLAY_SECONDS,
+    front=None,
+    backend=None,
+    decider=None,
+    provider=None,
+    input_backend=None,
+    folder: Path | None = None,
+) -> tuple[Profile, PlayResult]:
+    """Play the game in the front window for the app's "play this game".
+    Drive plays for real; Dry-run shows the choices and posts nothing; the
+    other modes are refused, since a game takes the real mouse and keyboard.
+    `say` (async) tells the user what is happening. The keyword arguments
+    after `seconds` are for tests."""
+    from .act.backend import make_input_backend
+    from .act.executor import Executor
+    from .act.focus import make_front_app
+    from .capture.backends import make_backend
+    from .clock import SessionClock
+    from .config import split_spec
+    from .safety import KillSwitch
+
+    if mode not in ("drive", "dry-run"):
+        raise PlayRefused(
+            "Game mode uses your real mouse and keyboard, so it needs Drive: turn on Settings > Safety > "
+            "Allow Drive mode and pick Drive. In Dry-run it only shows what it would do."
+        )
+    if decider is None and split_spec(cfg.decider)[0] in ("local", "heuristic", "none"):
+        raise PlayRefused(
+            "Game mode needs a decision model that reads images. Set one in ~/.config/freefall/config.toml, "
+            'for example decider = "jev:openrouter:typesafe/jev-1.14".'
+        )
+    front = front or make_front_app()
+    if front is None:
+        raise PlayRefused("Game mode needs macOS or Windows.")
+    target = await _game_window(front)
+    rect = window_rect(target[0]) if target else None
+    if target is None or rect is None:
+        raise PlayRefused("I could not read the window in front. Bring the game to the front and ask again.")
+    app = front.app_name(target[1]) or ""
+    title = getattr(front, "window_title", lambda *_: "")(*target) or ""
+    name = game_name(title, app)
+    clock = SessionClock()
+    if backend is None:
+        # Freefall's own overlay (the companion) stays out of the frames.
+        backend = make_backend("auto", [*cfg.exclude_bundle_ids, FREEFALL_BUNDLE])
+    if decider is None:
+        from .decide import get_decider
+
+        decider = get_decider(cfg.decider, cfg)
+    found = find_profile(title, folder)
+    if found is not None:
+        profile = found[1]
+    else:
+        if provider is None:
+            from .providers import get_provider
+
+            provider = get_provider(cfg.provider, cfg)
+        await say(f"I have not played {name} before: looking at it once to set it up.")
+        look = Grabber(backend, rect, clock, max_edge=1024, jpeg_quality=70)
+        try:
+            profile = await auto_profile(provider, await asyncio.to_thread(look.grab))
+        except ProfileError as exc:
+            raise PlayRefused(f"I could not work out how {name} is played ({exc}).") from None
+        profile.title = name
+        saved = save_profile(profile, folder)
+        await say(f"Saved how to play it in {saved}. Edit that file if it plays badly.")
+    live = mode == "drive"
+    grabber = Grabber(backend, rect.inside(profile.area), clock)
+    killswitch = KillSwitch()
+    executor = Executor(input_backend or make_input_backend(live), clock, killswitch, live=live)
+    await say(
+        f"Playing {name} for up to {seconds:g} seconds. Esc twice stops it."
+        if live
+        else f"Dry run of {name}: I only pick the actions, nothing is pressed."
+    )
+    result = await play(
+        profile,
+        decider=decider,
+        grabber=grabber,
+        executor=executor,
+        killswitch=killswitch,
+        in_front=lambda: _front_window(front) == target,
+        seconds=seconds,
+        out=lambda _line: None,  # one line a decision: too many for the app
+    )
+    return profile, result
