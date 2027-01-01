@@ -5,9 +5,8 @@ Bu fayl faqat bizning fork uchun (`khalmurad/freefall`, `tinyasr-uzbek` branch'i
 
 Yozilgan sana: 2027-01-02. Mac'da (M1, macOS 26) hammasi sinalgan. Windows'da (Windows 11 Pro,
 build 26300) 2027-01-02 da **1-7 qadamlar sinaldi**, natijalar fayl oxiridagi jadvalda.
-**8-9 qadamlar (o'yin rejimi) Windows'da hali sinalmagan**: ularga OpenRouter kaliti (4-qadam)
-kerak, u hali qo'yilmagan. Shu sababli `freefall doctor --ping` ham yuritilmagan, 10-qadamning
-esa faqat modelga bog'liq bo'lmagan qismi sinalgan (oyna, kadr, to'r, bosish yo'li).
+Kalit qo'yilgach `freefall doctor --ping` va 10-qadamning sinov sahifasidagi qismi (Jev bilan
+dry run va `--live`) ham o'tdi. **8-9 qadamlar (haqiqiy o'yinlar) Windows'da hali sinalmagan.**
 
 ## Windows'dagi Claude uchun qoidalar
 
@@ -328,7 +327,7 @@ brauzer paneli): Windows'da kadrlarga qarab to'g'rilang. Mac'da `--live` 35-45 s
 
 **Windows'dagi sinov (2027-01-02, kalitsiz).** `freefall play` kalitsiz umuman boshlanmaydi: dry
 run ham har qarorda Jev'ga so'rov yuboradi, `--decider local` esa "cannot see a game" deb rad
-etiladi. Shuning uchun Windows'da hozircha faqat modelga bog'liq bo'lmagan qismi sinaldi, o'yin
+etiladi. Shuning uchun avval faqat modelga bog'liq bo'lmagan qismi sinaldi, o'yin
 rejimining o'z kodi (`play.Grabber`, `play.play`, `Executor`) to'g'ridan-to'g'ri chaqirilib:
 
 - **Oyna va kadr.** Oldingi oyna o'qildi, o'lchami to'g'ri chiqdi (Chrome, to'liq ochilgan,
@@ -342,11 +341,28 @@ rejimining o'z kodi (`play.Grabber`, `play.play`, `Executor`) to'g'ridan-to'g'ri
   sichqoncha bosishi. 12 soniyada 30 ta bosish; hisob bo'yicha ulardan 8 tasida katak o'rtasi
   doiradan 45 px ichida edi, sahifa ham aynan 8 ta "hits" ko'rsatdi. Demak Windows'da bosish
   aytilgan katakning o'rtasiga tushadi (`SendInput`, 100% masshtab).
-- **Sinalmagan:** Jev'ning o'zi nishonni qanchalik to'g'ri tanlashi, qaror vaqti, o'ng tugma,
-  ramka (`drag @...`), `press ctrl+1`, 100% dan boshqa masshtab. Pastdagi ikki buyruq kalit
-  qo'yilgach yuritiladi (Windows'da `aim-test-windows.toml` bilan).
 - Windows'da `playing in ...` qatorida dastur nomi chiqmaydi ("the window in front" deydi): bu
   kodda shunday yozilgan, xato emas.
+
+**Windows'dagi sinov, Jev bilan (2027-01-02, kalit qo'yilgach).** `freefall doctor --ping`:
+`openrouter:anthropic/claude-haiku-5.5` javob berdi (birinchi token 1102 ms). Keyin pastdagi
+ikki buyruq `aim-test-windows.toml` bilan, har biri 30 soniya (katak 120 x 94 px, nishon 56 px
+doira, sahifa 45 px ichidagi bosishni "hit" deb sanaydi):
+
+| Yurish | Qarorlar | Nishonli | O'rtacha xato | Aynan o'z katagi | 45 px ichida | Qaror vaqti (mediana / 95%) |
+|---|---|---|---|---|---|---|
+| dry run | 63 | 57 | 50 px | 33 | 24 | 266 / 454 ms |
+| `--live`, chap tugma | 69 | 40 | 67 px | 26 | 18 | 281 / 500 ms |
+
+- `--live` da 40 ta bosish bo'ldi, sahifa **10 ta "hits"** ko'rsatdi. Mac'dagi oraliqqa mos
+  (20-43 bosish, 6-16 tegish), demak Windows'da ekran olish ham, sichqoncha ham to'g'ri ishlaydi.
+- Model bir katakdan ortiq adashmadi (eng katta xato dry run'da 111 px, `--live` da 137 px).
+- Qaror Mac'dagidan tezroq chiqdi (mediana 266-281 ms, Mac'da 492-564 ms). Birinchi qaror
+  1047 ms. Kadr olish medianasi 31 ms. O'lchov paytida fonda test suite ishlab turgan edi.
+- `--live` da model 69 qarordan 29 tasida `wait` ni tanladi (dry run'da 63 tadan 6 ta), garchi
+  qizil doira har safar kadrda ko'rinib turgan bo'lsa ham. Sababi aniqlanmagan.
+- **Windows'da sinalmagan:** o'ng tugma (`click @ right`), ramka (`drag @...`), `press ctrl+1`,
+  100% dan boshqa masshtab, Chrome'dan boshqa brauzer.
 
 **Dota uchun boshlang'ich profil:** `fork-notes\dota-namuna.toml`. U yuklanadi va tekshiruvdan
 o'tadi, lekin haqiqiy o'yinda sinalmagan: tugmalar (F1, A, Q, W, S) va maslahat matni o'yinga
@@ -370,7 +386,8 @@ boshqaruv qoidabuzarlik, hisob bloklanishi mumkin.
 - Mac'dagi o'lchov: bitta qaror o'rtacha 451 ms (nishon bilan 564 ms), 95% i 610 ms gacha, kadr olish
   taxminan 100-116 ms.
   Windows'da kadr olish o'lchandi (`freefall bench capture -n 30`, 1920x1080 ekran, `mss`):
-  mediana 40,9 ms, JPEG 1,5 ms, kadr 45 KB. Qaror vaqti Windows'da hali o'lchanmagan (kalit kerak).
+  mediana 40,9 ms, JPEG 1,5 ms, kadr 45 KB. Windows'da nishonli qaror medianasi 266-281 ms,
+  95% i 454-500 ms (10-qadam).
 
 ## Sinov natijalari
 
@@ -387,9 +404,10 @@ Windows'dagi Claude har bir sinovdan keyin to'ldiradi.
 | 2027-01-02 | 7-qadam: o'zbekcha WAV tanish | Model yuklandi (35 MB). 7,9 soniyalik o'zbekcha yozuv taxminan 160 ms da to'g'ri tanildi (`tinyasr:uz`, `uz-2026`, `uz-cyrl`). `freefall run --voice-file` zanjiri ishga tushdi, lekin yozuvda buyruq yo'q edi: buyruq bilan va mikrofon bilan sinalmagan | - |
 | 2027-01-02 | `default_apps.py` (jadvaldagi qator) | Nom qaytaradi: brauzer, musiqa, video, rasm, pdf, matn, hujjat, jadval. `mail`, `calendar`, `maps`: hech narsa. Dasturni ochish sinalmagan | - |
 | 2027-01-02 | Kadr olish tezligi | `freefall bench capture -n 30`: mediana 40,9 ms (1920x1080, `mss`) | - |
-| | 8-qadam: oddiy o'yinda dry run | Sinalmagan: kalit kerak | |
-| | 8-qadam: oddiy o'yinda --live | Sinalmagan: kalit kerak | |
-| | 9-qadam: Red Alert / Generals / Warcraft | Sinalmagan: kalit va o'yin kerak | |
-| 2027-01-02 | 10-qadam: aim-test sahifasida dry run | Qisman: oyna, kadr va to'r to'g'ri (`aim-test-windows.toml`). Jev bilan dry run sinalmagan: kalit kerak | - |
-| 2027-01-02 | 10-qadam: aim-test sahifasida --live (hits soni) | Qisman: model o'rniga rang bo'yicha topuvchi bilan 30 ta haqiqiy bosish, hisoblangan 8 ta tegish = sahifadagi 8 "hits". Jev bilan --live sinalmagan: kalit kerak | - |
-| | 10-qadam: Dota yoki Warcraft'da nishonli profil | Sinalmagan: kalit va o'yin kerak | |
+| | 8-qadam: oddiy o'yinda dry run | Sinalmagan (`--auto` bilan profil yozdirish ham) | |
+| | 8-qadam: oddiy o'yinda --live | Sinalmagan | |
+| | 9-qadam: Red Alert / Generals / Warcraft | Sinalmagan: o'yin kerak | |
+| 2027-01-02 | `freefall doctor --ping` | Rejalashtiruvchi (`claude-haiku-5.5`) javob berdi, birinchi token 1102 ms | - |
+| 2027-01-02 | 10-qadam: aim-test sahifasida dry run | O'tdi (`aim-test-windows.toml`): 63 qaror, 57 nishonli, 33 tasi aynan o'z katagida, o'rtacha xato 50 px, qaror medianasi 266 ms. Kadrlarda to'r bor | - |
+| 2027-01-02 | 10-qadam: aim-test sahifasida --live (hits soni) | O'tdi: 40 bosish, **10 hits** (30 soniya, chap tugma). Kalitsiz tekshiruvda rang bo'yicha topuvchi bilan 30 bosish: hisoblangan 8 tegish = sahifadagi 8 hits | - |
+| | 10-qadam: Dota yoki Warcraft'da nishonli profil | Sinalmagan: o'yin kerak | |
