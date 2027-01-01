@@ -1,0 +1,15 @@
+# A selection box, on input-test.html: a drag from 60 grid units up and left of the point to 60
+# down and right of it. Area: Google Chrome on Windows, maximized, 1920x1080 at 100% scale, where
+# the game area is 1920 x 944 px, so the box should come out 230 x 113 px.
+title = "Input Test"
+goal = "Select the red enemy circle by dragging a box around it."
+hint = "The blue circles are your own units: never select them."
+interval_ms = 600
+area = [0, 85, 1000, 1000]
+grid = [16, 10]
+
+[actions]
+select = "drag @-60,-60 @+60,+60"
+
+[aim]
+select = "the red enemy circle"

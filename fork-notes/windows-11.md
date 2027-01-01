@@ -365,10 +365,38 @@ doira, sahifa 45 px ichidagi bosishni "hit" deb sanaydi):
   ro'yxatda hujumlar ko'rinsa, model "bu allaqachon qilingan" deb kutardi. Saqlangan 24 ta kadr
   Jev'ga qayta so'raldi: kutilgan 14 tasidan ro'yxat bilan 13 tasida yana kutdi, ro'yxatsiz
   14 tasida ham hujum qildi. Endi faqat kadr yuboriladi. Mac'da tuzatishdan keyin `--live`:
-  68 qarorning 68 tasi hujum (avval 69 tadan 43 ta), 21 ta tegish (avval 16). Windows'da
-  `git pull` dan keyin qayta o'lchang.
-- **Windows'da sinalmagan:** o'ng tugma (`click @ right`), ramka (`drag @...`), `press ctrl+1`,
-  100% dan boshqa masshtab, Chrome'dan boshqa brauzer.
+  68 qarorning 68 tasi hujum (avval 69 tadan 43 ta), 21 ta tegish (avval 16).
+
+**Windows'da tuzatishdan keyin (`c41f38a`, 2027-01-02).** `aim-test-windows.toml`, `--live`,
+chap tugma, ikki marta 30 soniyadan:
+
+| Yurish | Qarorlar | Hujum | `wait` | Aynan o'z katagi | O'rtacha xato | Hits | Qaror vaqti (mediana / 95%) |
+|---|---|---|---|---|---|---|---|
+| tuzatishdan oldin | 69 | 40 | 29 | 26 | 67 px | 10 | 281 / 500 ms |
+| keyin, 1-yurish | 68 | 68 | 0 | 31 | 67 px | 4 | 297 / 562 ms |
+| keyin, 2-yurish | 70 | 70 | 0 | 37 | 61 px | 11 | 281 / 422 ms |
+
+- `wait` yo'qoldi: ikkala yurishda ham har bir qaror hujum. Tuzatish Windows'da ham ishlaydi.
+- Tegishlar soni ko'paymadi, yurishdan yurishga katta farq qiladi (4 va 11). Sababi aniqlikda,
+  kutishda emas: bosish katakning o'rtasiga tushadi, doira esa shu o'rtadan 45 px dan uzoqroq
+  bo'lsa, model doira ko'chmaguncha o'sha nuqtani qayta-qayta bosaveradi. 1-yurishda doira 17 marta
+  joy almashtirdi, shundan 4 tasida tegdi; hisob bo'yicha 45 px ichidagi bosishlar 68 tadan 12 ta edi.
+
+**O'ng tugma va ramka Windows'da (2027-01-02).** Buning uchun `fork-notes\input-test.html`
+qo'shildi: `aim-test.html` ning o'zi, lekin qaysi tugma bosilganini va ramka o'lchamini sanaydi
+va sonlarni oyna sarlavhasiga ham yozadi (`L` chap, `R` o'ng, `H` doiraga tegish, `D` ramkalar,
+`C` doirani ichiga olgan ramkalar, oxirgi ramka o'lchami). Har biri `--live`, 20 soniya:
+
+- **O'ng tugma** (`input-test-right.toml`, `click @ right`): 41 hujum, sahifada `L0 R41 H7`.
+  Har bir bosish o'ng tugma bo'lib yetdi, chap tugma bir marta ham bosilmadi.
+- **Ramka** (`input-test-drag.toml`, `drag @-60,-60 @+60,+60`): 30 ta harakat, sahifada
+  `L30 D30 C15 231x113`. Har biri bitta ramka bo'lib yetdi, o'lchami 231 x 113 px (hisob bo'yicha
+  230 x 113), 30 tadan 15 tasi doirani ichiga oldi.
+- Bu ikki yurishda qaror medianasi 406 ms chiqdi (chap tugmadagi 281-297 ms dan sekinroq);
+  sababi tekshirilmagan.
+- **`press ctrl+1` Windows'da sinalmagan.** Chrome'da sinab bo'lmaydi: u birinchi tabga
+  o'tkazadi. Brauzer bo'lmagan sinov oynasi kerak.
+- **Yana sinalmagan:** 100% dan boshqa masshtab, Chrome'dan boshqa brauzer.
 
 **Dota uchun boshlang'ich profil:** `fork-notes\dota-namuna.toml`. U yuklanadi va tekshiruvdan
 o'tadi, lekin haqiqiy o'yinda sinalmagan: tugmalar (F1, A, Q, W, S) va maslahat matni o'yinga
@@ -416,4 +444,8 @@ Windows'dagi Claude har bir sinovdan keyin to'ldiradi.
 | 2027-01-02 | `freefall doctor --ping` | Rejalashtiruvchi (`claude-haiku-5.5`) javob berdi, birinchi token 1102 ms | - |
 | 2027-01-02 | 10-qadam: aim-test sahifasida dry run | O'tdi (`aim-test-windows.toml`): 63 qaror, 57 nishonli, 33 tasi aynan o'z katagida, o'rtacha xato 50 px, qaror medianasi 266 ms. Kadrlarda to'r bor | - |
 | 2027-01-02 | 10-qadam: aim-test sahifasida --live (hits soni) | O'tdi: 40 bosish, **10 hits** (30 soniya, chap tugma). Kalitsiz tekshiruvda rang bo'yicha topuvchi bilan 30 bosish: hisoblangan 8 tegish = sahifadagi 8 hits | - |
+| 2027-01-02 | 10-qadam: `wait` tuzatishidan keyin --live (`c41f38a`) | Ikki yurish, 30 soniyadan: 68 tadan 68 va 70 tadan 70 qaror hujum, `wait` 0 (avval 69 tadan 29). Hits: 4 va 11 (avval 10) | - |
+| 2027-01-02 | 10-qadam: o'ng tugma (`input-test-right.toml`) | O'tdi: 41 hujum = sahifada 41 o'ng bosish, chap 0, 7 tegish | - |
+| 2027-01-02 | 10-qadam: ramka (`input-test-drag.toml`) | O'tdi: 30 harakat = 30 ramka, 231 x 113 px (kutilgan 230 x 113), 15 tasi doirani oldi | - |
+| | 10-qadam: `press ctrl+1` | Sinalmagan: Chrome'da birinchi tabga o'tkazadi, boshqa sinov oynasi kerak | |
 | | 10-qadam: Dota yoki Warcraft'da nishonli profil | Sinalmagan: o'yin kerak | |

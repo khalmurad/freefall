@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Input Test</title>
+<style>html,body{margin:0;height:100%;background:#1f3d24;overflow:hidden}canvas{display:block}</style></head>
+<body><canvas id="c"></canvas><script>
+// aim-test.html that also says which button was pressed and how big a drag was.
+// The counts are in the window title too, so a script can read them without looking at the page:
+//   L left presses, R right presses, H presses on the red circle, D drags, C drags that held the
+//   circle, then the last drag's width x height in CSS pixels.
+const c=document.getElementById('c'),x=c.getContext('2d');
+let W,H,en,al=[],n={L:0,R:0,H:0,D:0,C:0},last='-',box=null,down=null;
+function size(){W=c.width=innerWidth;H=c.height=innerHeight}
+function rnd(a,b){return a+Math.random()*(b-a)}
+function place(){en={x:rnd(80,W-80),y:rnd(80,H-80)};al=[];for(let i=0;i<5;i++)al.push({x:rnd(60,W-60),y:rnd(60,H-60)})}
+function draw(){x.fillStyle='#22462a';x.fillRect(0,0,W,H);
+ for(let i=0;i<70;i++){x.fillStyle=`rgb(${30+i%3*10},${70+i%5*8},${30+i%4*8})`;x.fillRect((i*137)%W,(i*89)%H,20+i%4*12,14+i%3*10)}
+ for(const a of al){x.beginPath();x.arc(a.x,a.y,26,0,7);x.fillStyle='#285ae6';x.fill();x.strokeStyle='#fff';x.lineWidth=2;x.stroke()}
+ x.beginPath();x.arc(en.x,en.y,28,0,7);x.fillStyle='#e61e1e';x.fill();x.strokeStyle='#000';x.lineWidth=3;x.stroke();
+ if(box){x.strokeStyle='#ff0';x.lineWidth=2;x.strokeRect(box.x,box.y,box.w,box.h)}
+ const t=`L${n.L} R${n.R} H${n.H} D${n.D} C${n.C} ${last}`;document.title='Input Test '+t;
+ x.fillStyle='#fff';x.font='20px sans-serif';x.fillText(t,W-360,H-20)}
+onresize=()=>{size();place();draw()};
+c.addEventListener('mousedown',e=>{if(e.button==0)n.L++;if(e.button==2)n.R++;down={x:e.clientX,y:e.clientY};
+ if(Math.hypot(e.clientX-en.x,e.clientY-en.y)<45){n.H++;place()}draw()});
+addEventListener('mouseup',e=>{if(!down)return;const w=Math.abs(e.clientX-down.x),h=Math.abs(e.clientY-down.y);
+ if(w>10||h>10){box={x:Math.min(e.clientX,down.x),y:Math.min(e.clientY,down.y),w,h};n.D++;last=Math.round(w)+'x'+Math.round(h);
+  if(en.x>=box.x&&en.x<=box.x+w&&en.y>=box.y&&en.y<=box.y+h){n.C++;place()}}
+ down=null;draw()});
+addEventListener('contextmenu',e=>e.preventDefault());
+size();place();draw();setInterval(()=>{place();draw()},2500);
+</script></body></html>
