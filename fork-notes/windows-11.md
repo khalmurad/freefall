@@ -3,9 +3,11 @@
 Bu fayl faqat bizning fork uchun (`khalmurad/freefall`, `tinyasr-uzbek` branch'i). Asl repoga
 (`walidboulanouar/freefall`) PR ochilganda bu fayl kiritilmaydi.
 
-Yozilgan sana: 2027-01-02. Mac'da (M1, macOS 26) hammasi sinalgan. **Windows'da hali hech narsa
-sinalmagan**: pastdagi qadamlar kodni o'qib yozilgan, birinchi urinishda tuzatish kerak bo'lishi
-tabiiy.
+Yozilgan sana: 2027-01-02. Mac'da (M1, macOS 26) hammasi sinalgan. Windows'da (Windows 11 Pro,
+build 26300) 2027-01-02 da **1-7 qadamlar sinaldi**, natijalar fayl oxiridagi jadvalda.
+**8-9 qadamlar (o'yin rejimi) Windows'da hali sinalmagan**: ularga OpenRouter kaliti (4-qadam)
+kerak, u hali qo'yilmagan. Shu sababli `freefall doctor --ping` ham yuritilmagan, 10-qadamning
+esa faqat modelga bog'liq bo'lmagan qismi sinalgan (oyna, kadr, to'r, bosish yo'li).
 
 ## Windows'dagi Claude uchun qoidalar
 
@@ -27,9 +29,9 @@ Bu faylni o'qiyotgan Claude shu qoidalarga amal qiladi:
 | Qism | Windows'da holati |
 |---|---|
 | O'yin rejimi (`freefall play`) | Python'da yozilgan, Windows yo'li bor (`SendInput`, `mss`, oyna o'lchami `GetClientRect`). Sinalmagan. Asosiy maqsad shu. |
-| tinyasr o'zbek nutq modeli | Yig'ish skripti Windows'ni hisobga olgan (`tinyasr.dll`). Sinalmagan. |
-| Ovoz bilan vazifa (`freefall run --voice --stt tinyasr:uz`) | Mac'da ham faqat ilova orqali sinalgan, CLI orqali sinalmagan. |
-| "brauzerni och" kabi standart dastur (`default_apps.py`) | Windows yo'li yozilgan (`AssocQueryStringW`). Sinalmagan. |
+| tinyasr o'zbek nutq modeli | Sinaldi, ishlaydi: `tinyasr.dll` yig'ildi, model yuklandi, o'zbekcha audio to'g'ri tanildi (7-qadam). |
+| Ovoz bilan vazifa (`freefall run --voice --stt tinyasr:uz`) | Qisman sinaldi: `--voice-file` bilan fayl -> VAD -> tinyasr zanjiri Windows'da ishlaydi. Buyruq aytilgan yozuv bilan va mikrofon (`--voice`) bilan sinalmagan. |
+| "brauzerni och" kabi standart dastur (`default_apps.py`) | Qisman sinaldi: `AssocQueryStringW` nom qaytaradi (brauzer, musiqa, video, rasm, pdf, matn, hujjat, jadval). `mail`, `calendar`, `maps` uchun shu kompyuterda hech narsa qaytmadi. Qaytgan nom bilan dasturni ochish sinalmagan. |
 | O'zbekcha tezkor buyruqlar, ovoz bilan "o'yinni o'yna" | Faqat miya sessiyasi (`freefall serve`) ichida ishlaydi. Windows mijozi (`freefall-windows`) faqat matn oladi va Drive rejimini rad etadi, shuning uchun Windows'da hozircha foydasiz. |
 | Mac'dagi menyu ilovasi | Windows'da yo'q. Windows'da hammasi terminal orqali. |
 
@@ -53,6 +55,9 @@ Rust Windows'da C++ linker'ni talab qiladi: "Visual Studio Build Tools" ni o'rna
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive"
 ```
+
+Kompyuterda Visual Studio 2022 (Community ham bo'ladi) C++ qismi bilan o'rnatilgan bo'lsa, Build
+Tools kerak emas: sinov kompyuterida shunday edi va `cargo` shu bilan yig'di.
 
 Paket nomi topilmasa `winget search "Build Tools"` bilan hozirgi nomini toping. O'rnatgandan
 keyin terminalni yopib, yangisini oching (PATH yangilanadi). Tekshiruv:
@@ -128,12 +133,25 @@ qismning testlari:
 .venv\Scripts\python -m pytest -p no:cacheprovider tests/test_play.py tests/test_instant_uz.py tests/test_tinyasr.py tests/test_uzbek_requests.py
 ```
 
-Mac'da bular o'tgan (82 + 64 + qolganlari). Windows'da yiqilgan test bo'lsa, bu birinchi
-tuzatiladigan narsa. Hammasi o'tgach, to'liq suite bir marta:
+Mac'da bular o'tgan (82 + 64 + qolganlari). Windows'da ham o'tdi (210 o'tdi, 1 tasi o'tkazib
+yuborildi: u `FREEFALL_TINYASR_TEST_MODELS` o'zgaruvchisini so'raydi). Hammasi o'tgach, to'liq
+suite bir marta:
 
 ```powershell
 .venv\Scripts\python -m pytest -p no:cacheprovider
 ```
+
+To'liq suite sinov kompyuterida taxminan 47 daqiqa ketadi, 228 test o'tkazib yuboriladi
+(POSIX, macOS va Linux'ga xos testlar). Windows'da topilgan ikki narsa:
+
+- **Git Bash'dagi grep.** Ba'zi testlar Mac buyruqlarini Git Bash'da yuritadi. Git for Windows
+  2.46 ichidagi `grep` (GNU grep 3.0) UTF-8 bo'lmagan lokalda `-iF` bilan qulaydi (chiqish kodi
+  134, papkada `grep.exe.stackdump` qoladi). Test endi Windows'da `LC_ALL=C.UTF-8` beradi.
+- **Store aliasi.** Build 26300 qo'lda yasalgan "execution alias" faylini umuman ochmaydi (xato
+  1920, hatto o'chirishga ham). Windows'ning o'zi yaratgan aliaslar (`winget.exe` kabi) ochiladi.
+  Test endi shunday build'da o'tkazib yuboriladi, o'rniga haqiqiy aliaslarni o'qiydigan test
+  qo'shildi. Bunday fayl qolib ketsa: ustiga oddiy faylni `os.replace` bilan ko'chirib, keyin
+  o'chiriladi.
 
 ## 7-qadam. tinyasr (o'zbek nutqi)
 
@@ -143,17 +161,26 @@ freefall speech-model install tinyasr:uz
 ```
 
 Birinchisi `tinyasr.dll` ni yig'ib `%USERPROFILE%\.freefall\models\tinyasr\` ga qo'yadi (git va
-cargo kerak, bir daqiqadan kam). Ikkinchisi o'zbek modelini yuklaydi (taxminan 35 MB).
+cargo kerak, bir daqiqadan kam; sinov kompyuterida 26 soniya). Ikkinchisi o'zbek modelini
+yuklaydi (taxminan 35 MB).
 
-Sinov: 16 kHz mono WAV faylga o'zbekcha gap yozib oling va:
+Sinov: 16 kHz mono 16-bit WAV faylga o'zbekcha **buyruq** yozib oling (masalan "brauzerni och")
+va:
 
 ```powershell
 freefall run --voice-file C:\ff\sinov.wav --stt tinyasr:uz
 ```
 
-Bu buyruq shakli sinalmagan. Ishlamasa `freefall run --help` dan `--voice-file` va `--stt`
-ni ko'rib to'g'rilang. Mikrofon bilan: `freefall run --voice --stt tinyasr:uz` (dry run,
-hech narsa bosilmaydi). Mac'da M1'da bitta gap 60-250 ms da tanilgan.
+Buyruq shakli to'g'ri (Windows'da sinaldi). Kalit hali qo'yilmagan bo'lsa, model chaqirmasdan
+sinash mumkin: oxiriga `--provider fake:demo --decider local` qo'shing. Windows'dagi
+sinovda buyruq emas, avtomobil e'loni o'qilgan yozuv ishlatildi va dastur "no utterance
+addressed to the agent" deb to'xtadi (chiqish kodi 1). Bu holatda tanilgan matn ekranga
+chiqmaydi, shuning uchun tanishning o'zi alohida, `freefall.audio.tinyasr.TinyTranscription`
+ni to'g'ridan-to'g'ri chaqirib tekshirildi (matn to'g'ri chiqdi). Buyruq aytilgan yozuv bilan
+bu yo'l oxirigacha hali sinalmagan.
+Mikrofon bilan: `freefall run --voice --stt tinyasr:uz` (dry run, hech narsa bosilmaydi).
+Mac'da M1'da bitta gap 60-250 ms da tanilgan. Windows'da 7,9 soniyalik yozuv taxminan 160 ms
+da tanildi, model 166 ms da yuklandi.
 
 `tinyasr:uz` oddiy lotin yozuvida beradi (o', g', sh, ch). 2026 alifbosi kerak bo'lsa
 `tinyasr:uz-2026` (ö, ğ, ş, ç).
@@ -228,7 +255,7 @@ Bu qism taxmin, sinov bilan tasdiqlanishi kerak:
 
 ## 10-qadam. Nuqtani model o'zi tanlaydi (Warcraft, Dota)
 
-2027-01-02 da qo'shildi, Mac'da sinalgan (Windows'da hali yo'q). Profilda nuqta o'rniga `@`
+2027-01-02 da qo'shildi, Mac'da sinalgan (Windows'da qisman: pastdagi "Windows'dagi sinov"). Profilda nuqta o'rniga `@`
 yoziladi, model har qarorda uni o'zi tanlaydi:
 
 ```toml
@@ -299,6 +326,28 @@ ishlayapti. `aim-test.toml` dagi `area` Mac'dagi Yandex brauzeri uchun yozilgan 
 brauzer paneli): Windows'da kadrlarga qarab to'g'rilang. Mac'da `--live` 35-45 soniyada
 20-43 marta bosib, 6-16 marta tegdi: Windows'da shunga yaqin son chiqsa, yo'l to'g'ri.
 
+**Windows'dagi sinov (2027-01-02, kalitsiz).** `freefall play` kalitsiz umuman boshlanmaydi: dry
+run ham har qarorda Jev'ga so'rov yuboradi, `--decider local` esa "cannot see a game" deb rad
+etiladi. Shuning uchun Windows'da hozircha faqat modelga bog'liq bo'lmagan qismi sinaldi, o'yin
+rejimining o'z kodi (`play.Grabber`, `play.play`, `Executor`) to'g'ridan-to'g'ri chaqirilib:
+
+- **Oyna va kadr.** Oldingi oyna o'qildi, o'lchami to'g'ri chiqdi (Chrome, to'liq ochilgan,
+  1920x1080 ekran, 100% masshtab: 1920 x 1032 px). Kadr qora emas, 576x288, to'r chizilgan
+  (a-p ustunlar, 1-10 qatorlar). Kadr olish 31-137 ms.
+- **`area`.** Windows'dagi Chrome'da tepadagi panel 87 px (8,5%), Mac'dagi 16% emas. Shu uchun
+  alohida profil qo'shildi: `fork-notes\aim-test-windows.toml` (`area = [0, 85, 1000, 1000]`).
+  Boshqa brauzer yoki masshtabda `--save-frames` bilan tekshiring.
+- **Bosish yo'li (`--live` ga teng).** Model o'rniga qizil doirani rangi bo'yicha topadigan
+  vaqtinchalik "qaror beruvchi" qo'yildi, qolgani o'zgarmagan: katak -> nuqta -> haqiqiy
+  sichqoncha bosishi. 12 soniyada 30 ta bosish; hisob bo'yicha ulardan 8 tasida katak o'rtasi
+  doiradan 45 px ichida edi, sahifa ham aynan 8 ta "hits" ko'rsatdi. Demak Windows'da bosish
+  aytilgan katakning o'rtasiga tushadi (`SendInput`, 100% masshtab).
+- **Sinalmagan:** Jev'ning o'zi nishonni qanchalik to'g'ri tanlashi, qaror vaqti, o'ng tugma,
+  ramka (`drag @...`), `press ctrl+1`, 100% dan boshqa masshtab. Pastdagi ikki buyruq kalit
+  qo'yilgach yuritiladi (Windows'da `aim-test-windows.toml` bilan).
+- Windows'da `playing in ...` qatorida dastur nomi chiqmaydi ("the window in front" deydi): bu
+  kodda shunday yozilgan, xato emas.
+
 **Dota uchun boshlang'ich profil:** `fork-notes\dota-namuna.toml`. U yuklanadi va tekshiruvdan
 o'tadi, lekin haqiqiy o'yinda sinalmagan: tugmalar (F1, A, Q, W, S) va maslahat matni o'yinga
 qarab to'g'rilanadi. Warcraft III ichidagi DotA xaritasida qahramon qobiliyatlari boshqa
@@ -320,7 +369,8 @@ boshqaruv qoidabuzarlik, hisob bloklanishi mumkin.
 - Xarajat taxmini (o'lchanmagan): o'yin rejimi soatiga taxminan $0.2-0.5.
 - Mac'dagi o'lchov: bitta qaror o'rtacha 451 ms (nishon bilan 564 ms), 95% i 610 ms gacha, kadr olish
   taxminan 100-116 ms.
-  Windows'da o'lchang va jadvalga yozing.
+  Windows'da kadr olish o'lchandi (`freefall bench capture -n 30`, 1920x1080 ekran, `mss`):
+  mediana 40,9 ms, JPEG 1,5 ms, kadr 45 KB. Qaror vaqti Windows'da hali o'lchanmagan (kalit kerak).
 
 ## Sinov natijalari
 
@@ -328,13 +378,18 @@ Windows'dagi Claude har bir sinovdan keyin to'ldiradi.
 
 | Sana | Nima sinaldi | Natija | Tuzatish (commit) |
 |---|---|---|---|
-| | 6-qadam: biz qo'shgan testlar | | |
-| | 6-qadam: to'liq suite | | |
-| | 7-qadam: tinyasr.dll yig'ish | | |
-| | 7-qadam: o'zbekcha WAV tanish | | |
-| | 8-qadam: oddiy o'yinda dry run | | |
-| | 8-qadam: oddiy o'yinda --live | | |
-| | 9-qadam: Red Alert / Generals / Warcraft | | |
-| | 10-qadam: aim-test sahifasida dry run | | |
-| | 10-qadam: aim-test sahifasida --live (hits soni) | | |
-| | 10-qadam: Dota yoki Warcraft'da nishonli profil | | |
+| 2027-01-02 | 1-qadam: dasturlar | Git 2.46, Python 3.12.10, gh va Visual Studio 2022 (C++) bor edi. Rust yo'q edi: `winget` bilan o'rnatildi (cargo 1.101.0) | - |
+| 2027-01-02 | 3-qadam: venv va o'rnatish | O'tdi, `freefall --help` ishlaydi | - |
+| 2027-01-02 | 5-6-qadam: sozlama va `freefall doctor` | Ishladi: ekran olish ok, mikrofon ok, kalit yo'qligini to'g'ri aytdi. `doctor --ping` yuritilmadi (kalit yo'q) | - |
+| 2027-01-02 | 6-qadam: biz qo'shgan testlar | 210 o'tdi, 1 o'tkazib yuborildi. Rebase'dan keyin (nishonli o'yin rejimi bilan) ham o'tdi | - |
+| 2027-01-02 | 6-qadam: to'liq suite | Ikki marta yuritildi, ikkalasida bir xil: 17972 o'tdi, 6 yiqildi, 228 o'tkazib yuborildi (47 daqiqa). 6 tasi ham test muhitiga bog'liq (Git Bash'dagi grep 3.0, soxta Store aliasi), Freefall kodida xato topilmadi. Tuzatishdan keyin shu ikki fayl va biz qo'shgan testlar birga: 394 o'tdi, 29 o'tkazib yuborildi. Tuzatishdan keyin to'liq suite hali qayta yuritilmagan | `9b48adf` |
+| 2027-01-02 | 7-qadam: tinyasr.dll yig'ish | O'tdi, 26 soniya, kutubxona versiyasi 10 | - |
+| 2027-01-02 | 7-qadam: o'zbekcha WAV tanish | Model yuklandi (35 MB). 7,9 soniyalik o'zbekcha yozuv taxminan 160 ms da to'g'ri tanildi (`tinyasr:uz`, `uz-2026`, `uz-cyrl`). `freefall run --voice-file` zanjiri ishga tushdi, lekin yozuvda buyruq yo'q edi: buyruq bilan va mikrofon bilan sinalmagan | - |
+| 2027-01-02 | `default_apps.py` (jadvaldagi qator) | Nom qaytaradi: brauzer, musiqa, video, rasm, pdf, matn, hujjat, jadval. `mail`, `calendar`, `maps`: hech narsa. Dasturni ochish sinalmagan | - |
+| 2027-01-02 | Kadr olish tezligi | `freefall bench capture -n 30`: mediana 40,9 ms (1920x1080, `mss`) | - |
+| | 8-qadam: oddiy o'yinda dry run | Sinalmagan: kalit kerak | |
+| | 8-qadam: oddiy o'yinda --live | Sinalmagan: kalit kerak | |
+| | 9-qadam: Red Alert / Generals / Warcraft | Sinalmagan: kalit va o'yin kerak | |
+| 2027-01-02 | 10-qadam: aim-test sahifasida dry run | Qisman: oyna, kadr va to'r to'g'ri (`aim-test-windows.toml`). Jev bilan dry run sinalmagan: kalit kerak | - |
+| 2027-01-02 | 10-qadam: aim-test sahifasida --live (hits soni) | Qisman: model o'rniga rang bo'yicha topuvchi bilan 30 ta haqiqiy bosish, hisoblangan 8 ta tegish = sahifadagi 8 "hits". Jev bilan --live sinalmagan: kalit kerak | - |
+| | 10-qadam: Dota yoki Warcraft'da nishonli profil | Sinalmagan: kalit va o'yin kerak | |

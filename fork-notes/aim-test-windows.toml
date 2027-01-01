@@ -1,0 +1,15 @@
+# aim-test.toml for Windows: Google Chrome, maximized on a 1920x1080 screen at 100% scale,
+# no bookmarks bar. The window's client area is 1920 x 1032 px there and the tabs with the
+# address bar take its top 87 px (8.5%). Another browser or scale: check with --save-frames.
+title = "Aim Test"
+goal = "Destroy the red enemy circle by clicking on it."
+hint = "The blue circles are your own units: never click them."
+interval_ms = 400
+area = [0, 85, 1000, 1000]
+grid = [16, 10]
+
+[actions]
+attack = "click @"
+
+[aim]
+attack = "the red enemy circle"
