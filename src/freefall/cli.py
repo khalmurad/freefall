@@ -1985,11 +1985,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--action",
         action="append",
         metavar='NAME="LINES"',
-        help='one action: a name and its command lines, e.g. --action left="press left" (repeat per action)',
+        help='one action: a name and its command lines, e.g. --action left="press left" (repeat per action); '
+        '"click @ right" lets the decision model pick the point',
     )
     pl.add_argument("--auto", action="store_true", help="let the planner look at the game once and write the profile")
     pl.add_argument("--save", metavar="FILE", help="write the profile that is played to FILE")
     pl.add_argument("--interval-ms", type=int, help="milliseconds between decisions (overrides the profile)")
+    pl.add_argument(
+        "--grid",
+        metavar="COLSxROWS",
+        help="cells an aimed action (one with @ in its lines) picks its point from, e.g. 16x10 (overrides the profile)",
+    )
     pl.add_argument(
         "--seconds",
         type=float,

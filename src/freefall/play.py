@@ -11,14 +11,19 @@ this loop is a different shape:
             Written by hand, or once by the planner from a screenshot (--auto).
   tick      one frame of the game window goes to the decision model with one
             question, "which action now?", and the answer's lines run.
+  aim       a pointer line may say `@` where the point goes (`click @ right`):
+            the same call then also asks which cell of a lettered grid drawn
+            along the frame's edges holds the target, so the model picks
+            where, not only what (a unit on a map is never in a fixed place).
 
 What keeps it inside the game:
 
   - only the profile's actions run, and a profile may hold only pointer and
     plain key lines: no text, no shortcuts with Cmd, Ctrl, Alt or the Windows
-    key, no `open` or `menu`;
-  - pointer lines are written on a 0..1000 grid over the game area, so they
-    cannot land outside it;
+    key (but Ctrl with one digit, a game's control groups), no `open` or
+    `menu`;
+  - pointer lines are written on a 0..1000 grid over the game area, and an
+    aimed point is a cell of that area, so neither can land outside it;
   - input is posted only while the window that was in front at the start
     still is; another window in front pauses the loop and releases held keys;
   - Esc twice stops it. So does the game ending (the decision model says so
@@ -64,12 +69,37 @@ ALLOWED_VERBS = frozenset({"press", "hold", "release", "click", "double", "drag"
 # A shortcut can leave the game (Cmd+Q, Alt+Tab, Ctrl+W), so no action holds one of these.
 REFUSED_KEYS = frozenset({"cmd", "rightcmd", "control", "rightcontrol", "option", "rightoption", "fn"})
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+# `@` in a pointer line is the point the decision model picks each tick, and
+# `@-120,-120` that point moved by so much of the 0..1000 grid (a box around
+# it: drag @-120,-120 @+120,+120).
+AIM = "@"
+_AIM = re.compile(r"(?<!\S)@(?:([+-]\d{1,3}),([+-]\d{1,3}))?(?!\S)")
+AIM_VERBS = frozenset({"click", "double", "drag", "move"})
+# The cells the model picks from: columns a, b, c... left to right, rows 1, 2,
+# 3... top to bottom. On synthetic 512 x 320 frames Jev put the point a median
+# 15 px from the target with 16 x 10 and the names drawn along the edges, 38 px
+# with 12 x 8 and nothing drawn (20 frames each, January 2027).
+DEFAULT_GRID = (16, 10)
+MAX_COLS, MAX_ROWS = 20, 14
+# Jev takes up to 252 options in one question and refuses 260 (HTTP 422), so a
+# grid has at most this many cells.
+MAX_CELLS = 240
+MAX_AIMS = 3  # different things to aim at in one profile: one question each
+MAX_AIM_CHARS = 160
+DEFAULT_AIM = "the place on the frame where the action picked should happen"
+# Ctrl with one digit is how a strategy game keeps its control groups. Nothing
+# else with Ctrl is allowed: in a browser Ctrl+digit changes the tab, so it is
+# for a game in a window of its own.
+_DIGITS = frozenset("0123456789")
+COMBO_LEAD_MS = 30  # how long a modifier is down before the key it goes with
 MAX_FAILURES = 5  # decisions failing in a row before the loop gives up
-# A decision model refuses a frame that is too thin (Jev answered "Invalid
-# image dimensions" to 512 x 181), so a frame is at least this on its short
-# edge and no longer than MAX_SHAPE times it: a wide or tall strip of a game
-# is scaled up, then padded with black.
-MIN_EDGE = 256
+# A decision model refuses a frame that is too thin: Jev answers "Invalid
+# image dimensions" to any frame under 280 px on its short edge (512 x 181,
+# 512 x 256 and 512 x 270 refused; 512 x 280 and 288 x 288 taken, January
+# 2027). So a frame is at least this on its short edge and no longer than
+# MAX_SHAPE times it: a wide or tall strip of a game is scaled up, then padded
+# with black.
+MIN_EDGE = 288
 MAX_SHAPE = 2.0
 # How long `press <key>` holds the key here. The planner's press is down and up
 # at once, which a game that reads the keyboard once a frame can miss.
@@ -80,31 +110,76 @@ class ProfileError(ValueError):
     """A profile that cannot be played, in words for the person who wrote it."""
 
 
+def _hold(verb: str, key: str) -> Command:
+    from .act.keys import MODIFIERS
+
+    return Command(verb, {"key": key, "modifier": key in MODIFIERS}, f"{verb} {key}")
+
+
+def _steps(lines: Sequence[Command]) -> list[Command]:
+    """What runs: each `press` as keys held for a moment, not down and up at
+    once (a game that reads the keyboard once a frame can miss that). A combo
+    holds its first keys, taps the last and lets go in reverse."""
+    out: list[Command] = []
+    for cmd in lines:
+        keys = cmd.args.get("keys") or []
+        if cmd.verb != "press" or not keys:
+            out.append(cmd)
+            continue
+        *lead, key = keys
+        for k in lead:
+            out += [_hold("hold", k), Command("wait", {"ms": COMBO_LEAD_MS}, f"wait {COMBO_LEAD_MS}")]
+        out += [_hold("hold", key), Command("wait", {"ms": TAP_MS}, f"wait {TAP_MS}"), _hold("release", key)]
+        out += [_hold("release", k) for k in reversed(lead)]
+    return out
+
+
+def aim_line(raw: str, x: int, y: int) -> str:
+    """`raw` with every `@` replaced by the point x y (0..GRID), moved by its
+    offset and kept inside the grid."""
+
+    def point(m: re.Match) -> str:
+        px = min(GRID - 1, max(0, x + int(m.group(1) or 0)))
+        py = min(GRID - 1, max(0, y + int(m.group(2) or 0)))
+        return f"{px} {py}"
+
+    return _AIM.sub(point, raw)
+
+
 @dataclass
 class Action:
     name: str
-    lines: list[Command] = field(default_factory=list)  # as written
+    lines: list[Command] = field(default_factory=list)  # as written (an aimed action: at the middle)
+    written: list[str] = field(default_factory=list)  # the lines of an aimed action, with their @
+    aim: str = ""  # what the model aims an aimed action at ("the nearest enemy")
+
+    @property
+    def aimed(self) -> bool:
+        return bool(self.written)
+
+    @property
+    def raw(self) -> list[str]:
+        return self.written or [c.raw for c in self.lines]
 
     @property
     def text(self) -> str:
-        return "; ".join(c.raw for c in self.lines) or "do nothing"
+        return "; ".join(self.raw) or "do nothing"
 
     @property
     def steps(self) -> list[Command]:
-        """What runs: each one-key `press` as hold, a short wait, release."""
-        out: list[Command] = []
-        for cmd in self.lines:
-            keys = cmd.args.get("keys") or []
-            if cmd.verb == "press" and len(keys) == 1:
-                key = keys[0]
-                out += [
-                    Command("hold", {"key": key, "modifier": False}, f"hold {key}"),
-                    Command("wait", {"ms": TAP_MS}, f"wait {TAP_MS}"),
-                    Command("release", {"key": key, "modifier": False}, f"release {key}"),
-                ]
-            else:
-                out.append(cmd)
-        return out
+        return _steps(self.lines)
+
+    def steps_at(self, x: int, y: int) -> list[Command]:
+        """What runs with the aimed point at x y on the 0..GRID grid."""
+        if not self.aimed:
+            return self.steps
+        lines = []
+        for i, raw in enumerate(self.written):
+            cmd = parse_line(aim_line(raw, x, y), width=GRID, height=GRID, index=i)
+            if cmd is None or isinstance(cmd, Rejected):
+                raise ProfileError(f"action {self.name}: {raw!r} does not fit the point {x} {y}")
+            lines.append(cmd)
+        return _steps(lines)
 
 
 @dataclass
@@ -119,6 +194,17 @@ class Profile:
     # Words of the window title this profile is for ("Claw Master"): how the
     # app finds it for "play this game". Empty: the file's name is used.
     title: str = ""
+    # Columns and rows of the cells an aimed action picks its point from.
+    grid: tuple[int, int] = DEFAULT_GRID
+
+    @property
+    def aimed(self) -> bool:
+        return any(a.aimed for a in self.actions.values())
+
+    @property
+    def aims(self) -> list[str]:
+        """The different things the aimed actions aim at, in the actions' order."""
+        return list(dict.fromkeys(a.aim or DEFAULT_AIM for a in self.actions.values() if a.aimed))
 
     def to_toml(self) -> str:
         def s(text: str) -> str:
@@ -130,8 +216,13 @@ class Profile:
             out.append(f"hint = {s(self.hint)}")
         if self.area:
             out.append(f"area = [{', '.join(str(v) for v in self.area)}]")
+        if self.aimed:
+            out.append(f"grid = [{self.grid[0]}, {self.grid[1]}]")
         out += ["", "[actions]"]
-        out += [f"{a.name} = {s('; '.join(c.raw for c in a.lines))}" for a in self.actions.values()]
+        out += [f"{a.name} = {s('; '.join(a.raw))}" for a in self.actions.values()]
+        if told := [a for a in self.actions.values() if a.aimed and a.aim]:
+            out += ["", "[aim]"]
+            out += [f"{a.name} = {s(a.aim)}" for a in told]
         return "\n".join(out) + "\n"
 
 
@@ -142,11 +233,17 @@ def parse_action(name: str, text: str) -> Action:
     if not _NAME.match(name):
         raise ProfileError(f"action name {name!r}: use a short lowercase word such as left, jump or drop")
     lines: list[Command] = []
+    written: list[str] = []
     waited = 0
     for i, raw in enumerate(part.strip() for part in re.split(r"[;\n]", text)):
         if not raw:
             continue
-        cmd = parse_line(raw, width=GRID, height=GRID, index=i)
+        aimed = AIM in raw
+        if aimed and _AIM.sub("", raw).count(AIM):
+            raise ProfileError(f"action {name}: in {raw!r} write the point as @ or @+DX,+DY with spaces around it")
+        # An aimed line is read with its point in the middle, then at both far
+        # corners: it must be a command wherever the model aims it.
+        cmd = parse_line(aim_line(raw, GRID // 2, GRID // 2), width=GRID, height=GRID, index=i)
         if cmd is None or isinstance(cmd, Rejected):
             why = f" ({cmd.reason})" if cmd is not None else ""
             raise ProfileError(f"action {name}: {raw!r} is not a command line{why}")
@@ -154,17 +251,28 @@ def parse_action(name: str, text: str) -> Action:
             raise ProfileError(
                 f"action {name}: {cmd.verb!r} is not allowed in a game (use {', '.join(sorted(ALLOWED_VERBS))})"
             )
+        if aimed:
+            if cmd.verb not in AIM_VERBS:
+                raise ProfileError(f"action {name}: {AIM} is a point, for {', '.join(sorted(AIM_VERBS))} lines only")
+            for x, y in ((0, 0), (GRID - 1, GRID - 1)):
+                if not isinstance(parse_line(aim_line(raw, x, y), width=GRID, height=GRID, index=i), Command):
+                    raise ProfileError(f"action {name}: {raw!r} is not a command line at every point")
         keys = cmd.args.get("keys") or ([cmd.args["key"]] if "key" in cmd.args else [])
-        if bad := [k for k in keys if k in REFUSED_KEYS]:
-            raise ProfileError(f"action {name}: {raw!r} uses {bad[0]}, and a shortcut could leave the game")
+        group = cmd.verb == "press" and len(keys) == 2 and keys[0] == "control" and keys[1] in _DIGITS
+        if (bad := [k for k in keys if k in REFUSED_KEYS]) and not group:
+            raise ProfileError(
+                f"action {name}: {raw!r} uses {bad[0]}, and a shortcut could leave the game "
+                "(only Ctrl with one digit, a control group, is allowed)"
+            )
         if cmd.verb == "wait":
             waited += int(cmd.args.get("ms", 0))
         lines.append(cmd)
+        written.append(raw)
     if len(lines) > MAX_LINES:
         raise ProfileError(f"action {name}: at most {MAX_LINES} lines in one action")
     if waited > MAX_ACTION_MS:
         raise ProfileError(f"action {name}: its waits add up to {waited} ms, more than {MAX_ACTION_MS}")
-    return Action(name, lines)
+    return Action(name, lines, written if any(AIM in raw for raw in written) else [])
 
 
 def _area(value: Any) -> tuple[int, int, int, int] | None:
@@ -179,6 +287,39 @@ def _area(value: Any) -> tuple[int, int, int, int] | None:
     return x0, y0, x1, y1
 
 
+def _grid(value: Any) -> tuple[int, int]:
+    if value in (None, "", []):
+        return DEFAULT_GRID
+    try:
+        if isinstance(value, str):
+            value = re.split(r"[x×,\s]+", value.strip().lower())
+        cols, rows = (int(v) for v in value)
+    except (TypeError, ValueError):
+        raise ProfileError("grid: two numbers, columns then rows, such as [16, 10]") from None
+    if not (2 <= cols <= MAX_COLS and 2 <= rows <= MAX_ROWS) or cols * rows > MAX_CELLS:
+        raise ProfileError(
+            f"grid: 2 to {MAX_COLS} columns and 2 to {MAX_ROWS} rows, at most {MAX_CELLS} cells in all "
+            "(a decision model takes only so many options)"
+        )
+    return cols, rows
+
+
+def cell_names(cols: int, rows: int) -> list[str]:
+    """a1, b1, ... along the top row, then the next row down."""
+    return [f"{chr(97 + c)}{r + 1}" for r in range(rows) for c in range(cols)]
+
+
+def cell_point(name: str, cols: int, rows: int) -> tuple[int, int] | None:
+    """The middle of a cell on the 0..GRID grid, or None when there is no such cell."""
+    m = re.fullmatch(r"([a-z])(\d{1,2})", (name or "").strip().lower())
+    if not m:
+        return None
+    c, r = ord(m.group(1)) - 97, int(m.group(2)) - 1
+    if not (0 <= c < cols and 0 <= r < rows):
+        return None
+    return int((c + 0.5) * GRID / cols), int((r + 0.5) * GRID / rows)
+
+
 def make_profile(
     goal: str,
     actions: dict[str, str],
@@ -187,6 +328,8 @@ def make_profile(
     hint: str = "",
     area: Any = None,
     title: str = "",
+    grid: Any = None,
+    aim: dict[str, str] | None = None,
 ) -> Profile:
     goal = " ".join(str(goal).split())
     if not goal:
@@ -203,13 +346,30 @@ def make_profile(
     parsed.setdefault(NOTHING, Action(NOTHING))
     if len(parsed) > MAX_ACTIONS:
         raise ProfileError(f"at most {MAX_ACTIONS} actions")
+    for key, what in (aim or {}).items():
+        action = parsed.get(str(key).strip().lower())
+        if action is None or not action.aimed:
+            raise ProfileError(f"aim: {key!r} is not an action with {AIM} in its lines")
+        action.aim = " ".join(str(what).split()).rstrip(".")
+        if len(action.aim) > MAX_AIM_CHARS:
+            raise ProfileError(f"aim {key}: keep it under {MAX_AIM_CHARS} characters")
+    if len({a.aim or DEFAULT_AIM for a in parsed.values() if a.aimed}) > MAX_AIMS:
+        raise ProfileError(f"aim: at most {MAX_AIMS} different things to aim at (actions may share one)")
     try:
         interval = int(interval_ms)
     except (TypeError, ValueError):
         raise ProfileError("interval_ms: a number of milliseconds") from None
     if not MIN_INTERVAL_MS <= interval <= MAX_INTERVAL_MS:
         raise ProfileError(f"interval_ms: between {MIN_INTERVAL_MS} and {MAX_INTERVAL_MS}")
-    return Profile(goal, parsed, interval, " ".join(str(hint).split()), _area(area), " ".join(str(title).split())[:80])
+    return Profile(
+        goal,
+        parsed,
+        interval,
+        " ".join(str(hint).split()),
+        _area(area),
+        " ".join(str(title).split())[:80],
+        _grid(grid),
+    )
 
 
 def load_profile(path: str | Path) -> Profile:
@@ -222,6 +382,9 @@ def load_profile(path: str | Path) -> Profile:
     actions = data.get("actions")
     if not isinstance(actions, dict) or not all(isinstance(v, str) for v in actions.values()):
         raise ProfileError(f'{path}: an [actions] table of name = "command lines" is needed')
+    aim = data.get("aim", {})
+    if not isinstance(aim, dict) or not all(isinstance(v, str) for v in aim.values()):
+        raise ProfileError(f'{path}: [aim] is a table of action = "what to aim it at"')
     return make_profile(
         data.get("goal", ""),
         actions,
@@ -229,6 +392,8 @@ def load_profile(path: str | Path) -> Profile:
         hint=data.get("hint", ""),
         area=data.get("area"),
         title=data.get("title", ""),
+        grid=data.get("grid"),
+        aim=aim,
     )
 
 
@@ -299,10 +464,39 @@ def window_rect(win: int) -> Rect | None:
     return None
 
 
-def fit_frame(img, max_edge: int):
+def mark_grid(img, cols: int, rows: int):
+    """`img` with the cells an aimed action picks from drawn on it: faint
+    lines, the column letters along the top edge and the row numbers down the
+    left one. Names in every cell hid too much of the game and were no more
+    exact."""
+    from PIL import ImageDraw, ImageFont
+
+    img = img.convert("RGB")
+    w, h = img.size
+    draw = ImageDraw.Draw(img, "RGBA")
+    font = ImageFont.load_default()
+    for c in range(1, cols):
+        draw.line([c * w / cols, 0, c * w / cols, h], fill=(255, 255, 255, 70))
+    for r in range(1, rows):
+        draw.line([0, r * h / rows, w, r * h / rows], fill=(255, 255, 255, 70))
+    for c in range(cols):
+        x = (c + 0.5) * w / cols
+        draw.rectangle([x - 5, 0, x + 5, 11], fill=(0, 0, 0, 170))
+        draw.text((x - 3, 0), chr(97 + c), fill=(255, 255, 0, 255), font=font)
+    for r in range(rows):
+        y = (r + 0.5) * h / rows
+        name = str(r + 1)
+        draw.rectangle([0, y - 6, 7 * len(name) + 1, y + 6], fill=(0, 0, 0, 170))
+        draw.text((1, y - 6), name, fill=(255, 255, 0, 255), font=font)
+    return img
+
+
+def fit_frame(img, max_edge: int, mark: Callable[[Any], Any] | None = None):
     """`img` at the size a decision model takes: its long edge near
     `max_edge`, its short edge at least MIN_EDGE, never more than MAX_SHAPE
-    times longer than it is short (black bars make up the rest)."""
+    times longer than it is short (black bars make up the rest). `mark` draws
+    on the game before the bars are added, so what it draws lines up with the
+    game area and not with the padded frame."""
     from PIL import Image
 
     w, h = img.size
@@ -315,6 +509,8 @@ def fit_frame(img, max_edge: int):
     if size != (w, h):
         img = img.resize(size, Image.BILINEAR)
         w, h = size
+    if mark is not None:
+        img = mark(img)
     short = max(MIN_EDGE, round(max(w, h) / MAX_SHAPE))
     if min(w, h) >= short:
         return img
@@ -336,9 +532,12 @@ class Grabber:
         jpeg_quality: int = 60,
         displays=None,
         keep: str | Path | None = None,
+        grid: tuple[int, int] | None = None,
     ):
         from .capture.displays import display_at, list_displays
 
+        # The cells to draw on every frame, for a profile that aims (Profile.grid).
+        self.mark = (lambda img: mark_grid(img, *grid)) if grid else None
         self.backend = backend
         self.rect = rect
         self.clock = clock
@@ -363,7 +562,8 @@ class Grabber:
 
         t = self.clock.now()
         if getattr(self.backend, "name", "") == "mss":
-            img = fit_frame(self.backend.grab(self.region, self.max_edge), self.max_edge)  # mss grabs a rectangle
+            # mss grabs a rectangle
+            img = fit_frame(self.backend.grab(self.region, self.max_edge), self.max_edge, self.mark)
         else:
             d = self.display
             # The whole display, scaled so the game area's long edge comes out near max_edge.
@@ -379,7 +579,7 @@ class Grabber:
             )
             if box[2] - box[0] < 8 or box[3] - box[1] < 8:
                 raise ProfileError("the game area is off the screen")
-            img = fit_frame(full.crop(box), self.max_edge)
+            img = fit_frame(full.crop(box), self.max_edge, self.mark)
         self.seq += 1
         jpeg = encode_jpeg(img, self.jpeg_quality)
         if self.keep is not None:
@@ -403,10 +603,39 @@ def question(profile: Profile):
         f"Goal: {profile.goal} "
         + (f"{profile.hint} " if profile.hint else "")
         + f"Pick the one action to take at this moment. Actions: {listed}. "
-        f"Act whenever an action fits what the frame shows; pick {NOTHING} only when none does. "
+        + (f"{AIM} is a point on the frame, picked in another question. " if profile.aimed else "")
+        + f"Act whenever an action fits what the frame shows; pick {NOTHING} only when none does. "
         f"Pick {OVER} only when the game has ended: a game over, defeat, victory or final score screen."
     )
     return Question("action", "choice", text, options=[*profile.actions, OVER])
+
+
+def aim_questions(profile: Profile) -> list:
+    """One question for each different thing the profile aims at: which cell
+    of the grid drawn on the frame holds it. Asked in the same call as the
+    action, so aiming costs no second round trip."""
+    from .decide.base import Question
+
+    cols, rows = profile.grid
+    cells = cell_names(cols, rows)
+    out = []
+    for i, what in enumerate(profile.aims, 1):
+        text = (
+            "The image is one frame of a game being played right now. "
+            f"Goal: {profile.goal} "
+            + (f"{profile.hint} " if profile.hint else "")
+            + f"The frame is divided into {cols} columns named a to {chr(96 + cols)} from left to right and "
+            f"{rows} rows numbered 1 to {rows} from top to bottom, with the column letters along the top edge and "
+            f"the row numbers along the left edge. Pick the cell that holds {what}. "
+            "If it is not on the frame, pick the cell nearest to where it would be."
+        )
+        out.append(Question(f"aim{i}", "choice", text, options=cells))
+    return out
+
+
+def aim_question_of(profile: Profile, action: Action) -> str:
+    """The name of the question that aims `action`."""
+    return f"aim{profile.aims.index(action.aim or DEFAULT_AIM) + 1}"
 
 
 @dataclass
@@ -460,7 +689,7 @@ async def play(
     behind another for PAUSED_STOP_S, too many decisions failed in a row, or
     `seconds` passed (None or 0: no time limit). Held keys and buttons are
     released on every way out."""
-    q = question(profile)
+    qs = [question(profile), *aim_questions(profile)]
     res = PlayResult()
     recent: deque[str] = deque(maxlen=6)
     start = monotonic()
@@ -503,12 +732,19 @@ async def play(
                 if not in_front():
                     continue  # another window came in front while grabbing: its picture is not sent
                 answers = await decider.decide(
-                    [q], text="Recent actions, oldest first: " + (", ".join(recent) or "none"), images=[frame]
+                    qs, text="Recent actions, oldest first: " + (", ".join(recent) or "none"), images=[frame]
                 )
                 decided = monotonic()
-                choice = answers[0].choice if answers else None
+                picked = {a.name: a.choice for a in answers}
+                choice = picked.get("action")
                 if choice != OVER and choice not in profile.actions:
                     raise ValueError("the decision model named no action of the profile")
+                cell, point = "", None
+                if choice != OVER and profile.actions[choice].aimed:
+                    cell = (picked.get(aim_question_of(profile, profile.actions[choice])) or "").strip().lower()
+                    point = cell_point(cell, *profile.grid)
+                    if point is None:
+                        raise ValueError("the decision model named no cell of the grid")
             except Exception as exc:  # a failed decision is a skipped tick, never an action
                 failing += 1
                 res.failures += 1
@@ -526,7 +762,8 @@ async def play(
             res.grab_ms.append((grabbed - tick) * 1000)
             res.decide_ms.append((decided - grabbed) * 1000)
             res.chosen[choice] += 1
-            recent.append(choice)
+            shown = f"{choice}{AIM}{cell}" if cell else choice
+            recent.append(shown)
             if choice == OVER:
                 over += 1
                 out(f"{decided - start:6.1f}s  {choice:<10} {(decided - grabbed) * 1000:5.0f} ms")
@@ -546,19 +783,20 @@ async def play(
             # The decision took time: check again before anything is posted.
             if action.lines and not killswitch.stopped and in_front():
                 grid = grabber.grid_frame()
-                for cmd in action.steps:
+                for cmd in action.steps_at(*point) if point else action.steps:
                     r = await executor.execute(cmd, grid)
                     if r.error:
                         ran = f" (not run: {r.error})"
                         break
                 else:
                     res.acted += 1
-            out(f"{decided - start:6.1f}s  {choice:<10} {(decided - grabbed) * 1000:5.0f} ms{ran}")
+            out(f"{decided - start:6.1f}s  {shown:<10} {(decided - grabbed) * 1000:5.0f} ms{ran}")
             if log:
                 log(
                     {
                         "t": round(decided - start, 3),
                         "action": choice,
+                        "cell": cell,
                         "grab_ms": round((grabbed - tick) * 1000, 1),
                         "decide_ms": round((decided - grabbed) * 1000, 1),
                         "ran": not ran and bool(action.lines),
@@ -583,11 +821,13 @@ hint: <one or two sentences the player needs at every moment: what to avoid, whe
 area: X0 Y0 X1 Y1
 interval_ms: <milliseconds between decisions, 150 to 1000>
 action <name>: <command lines separated by ;>
+aim <name>: <what that action's @ is aimed at>
 
 Rules:
 - area is the game itself inside the screenshot, in pixels of the screenshot (its size is given with it). Leave browser bars, page text and ads out.
 - 2 to 8 actions. Names are short lowercase words (left, right, jump, drop, fire).
-- Command lines: press <key> | hold <key> | release <key> | click X Y | double X Y | drag X1 Y1 X2 Y2 | move X Y | wait MS
+- Command lines: press <key> | hold <key> | release <key> | click X Y | click X Y right | double X Y | drag X1 Y1 X2 Y2 | move X Y | wait MS
+- When what to click is in a different place every time (a unit, an enemy, a spot on a map), write {AIM} instead of X Y: "click {AIM}", "click {AIM} right". The player then picks the point itself each time. Add one "aim <name>:" line saying what that action is aimed at, such as "the nearest enemy". At most {MAX_AIMS} different aims; actions may share one. Controls that stay in one place (a button, a card) keep X Y.
 - Keys: left right up down space return tab escape, letters a-z, digits 0-9, shift. Never cmd, control, option.
 - X and Y of pointer lines are on a 0..{GRID} grid over the area (not over the screenshot): 500 500 is the middle of the game.
 - An action that moves for a while is: hold right; wait 150; release right
@@ -601,10 +841,13 @@ def parse_auto(text: str, size: tuple[int, int] | None = None) -> Profile:
     screenshot's width and height: the reply's area is in its pixels."""
     fields: dict[str, str] = {}
     actions: dict[str, str] = {}
+    aims: dict[str, str] = {}
     for raw in text.splitlines():
         line = raw.strip().strip("`").strip()
         if m := re.match(r"^action\s+([A-Za-z][\w]*)\s*:\s*(.*)$", line, re.I):
             actions[m.group(1).lower()] = m.group(2)
+        elif m := re.match(r"^aim\s+([A-Za-z][\w]*)\s*:\s*(.*)$", line, re.I):
+            aims[m.group(1).lower()] = m.group(2)[:MAX_AIM_CHARS]
         elif m := re.match(r"^(goal|hint|area|interval_ms)\s*:\s*(.*)$", line, re.I):
             fields[m.group(1).lower()] = m.group(2).strip()
     actions.pop(NOTHING, None)
@@ -617,12 +860,15 @@ def parse_auto(text: str, size: tuple[int, int] | None = None) -> Profile:
         if area[2] - area[0] > 0.97 * GRID and area[3] - area[1] > 0.97 * GRID:
             area = None  # the whole window
     interval = re.search(r"\d+", fields.get("interval_ms", ""))
+    # An aim line for an action that has no @ (or is not there) is dropped, not an error.
+    aims = {n: what for n, what in aims.items() if AIM in actions.get(n, "") and what.strip()}
     return make_profile(
         fields.get("goal", ""),
         actions,
         interval_ms=int(interval.group()) if interval else 300,
         hint=fields.get("hint", ""),
         area=area,
+        aim=aims,
     )
 
 
@@ -647,6 +893,10 @@ def describe(profile: Profile) -> list[str]:
         out.append("game area inside the window: " + " ".join(str(v) for v in profile.area) + f" (of {GRID})")
     out.append(f"one decision about every {profile.interval_ms} ms")
     out += [f"  {a.name:<10} {a.text}" for a in profile.actions.values()]
+    if profile.aimed:
+        cols, rows = profile.grid
+        out.append(f"{AIM} is a point the decision model picks: one of {cols} x {rows} cells drawn on the frame")
+        out += [f"  aimed at: {what}" for what in profile.aims]
     return out
 
 
@@ -731,6 +981,8 @@ async def run_cli(args, cfg, *, out: Callable[[str], None] = print) -> int:
             profile = await auto_profile(provider, await asyncio.to_thread(look.grab), note=args.goal or "")
         if args.interval_ms:
             profile.interval_ms = min(MAX_INTERVAL_MS, max(MIN_INTERVAL_MS, int(args.interval_ms)))
+        if getattr(args, "grid", None):
+            profile.grid = _grid(args.grid)
         for line in describe(profile):
             out(line)
         if args.save:
@@ -758,7 +1010,14 @@ async def run_cli(args, cfg, *, out: Callable[[str], None] = print) -> int:
         app = front.app_name(target[1]) or "the window in front"
         limit = f"up to {args.seconds:g} s" if args.seconds else "until the game ends"
         out(f"playing in {app}: {rect.w:.0f} x {rect.h:.0f} at {rect.x:.0f},{rect.y:.0f}, {limit}")
-        grabber = Grabber(backend, rect, clock, max_edge=args.max_edge, keep=args.save_frames)
+        grabber = Grabber(
+            backend,
+            rect,
+            clock,
+            max_edge=args.max_edge,
+            keep=args.save_frames,
+            grid=profile.grid if profile.aimed else None,
+        )
         killswitch = KillSwitch()
         executor = Executor(make_input_backend(live), clock, killswitch, live=live)
         if not args.no_tap:
@@ -1042,7 +1301,7 @@ async def run_for_app(
         saved = save_profile(profile, folder)
         await say(words(lang, "saved", path=saved))
     live = mode == "drive"
-    grabber = Grabber(backend, rect.inside(profile.area), clock)
+    grabber = Grabber(backend, rect.inside(profile.area), clock, grid=profile.grid if profile.aimed else None)
     killswitch = KillSwitch()
     executor = Executor(input_backend or make_input_backend(live), clock, killswitch, live=live)
     await say(words(lang, "playing" if live else "dry", name=name))

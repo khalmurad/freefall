@@ -218,9 +218,9 @@ def test_mss_grabs_the_rectangle_itself():
     [
         ((800, 600), (512, 384)),
         ((3000, 2000), (512, 341)),
-        ((300, 900), (256, 512)),  # tall: the short edge is never under MIN_EDGE
-        ((2014, 712), (512, 256)),  # a wide strip: black bars above and below (Jev refused 512 x 181)
-        ((2000, 200), (512, 256)),
+        ((300, 900), (288, 576)),  # tall: the short edge is never under MIN_EDGE
+        ((2014, 712), (576, 288)),  # a wide strip: black bars above and below (Jev refused 512 x 181)
+        ((2000, 200), (576, 288)),
         ((100, 100), (512, 512)),
     ],
 )
@@ -746,3 +746,215 @@ def test_someone_who_speaks_uzbek_is_answered_in_uzbek(tmp_path, monkeypatch):
     assert play.ending("en", over) == "the game is over" and play.ending("fr", over) == "the game is over"
     assert play.ending("uz", play.PlayResult(stopped="something odd")) == "something odd"
     assert set(play.WORDS["uz"]) == set(play.WORDS["en"])
+
+
+# ------------------------------------------------------------------ aiming: the model picks the point
+
+RTS = {"attack": "click @ right", "move": "click @ right", "pick": "click @", "stop": "press s"}
+AIMS = {"attack": "the nearest enemy unit", "move": "a safe place to go"}
+
+
+def rts(**kw):
+    return play.make_profile("Destroy the enemy base.", dict(RTS), aim=dict(AIMS), interval_ms=100, **kw)
+
+
+class AimScript:
+    """A decider that answers the action and every aim question from a list of
+    (action, {question: cell}) rows, then keeps giving the last one."""
+
+    name = "aim-script"
+
+    def __init__(self, rows):
+        self.rows = list(rows)
+        self.calls = []
+
+    async def decide(self, questions, *, text="", images=(), state=None):
+        self.calls.append((questions, text))
+        action, cells = self.rows.pop(0) if len(self.rows) > 1 else self.rows[0]
+        return [Answer("action", "choice", choice=action)] + [
+            Answer(q.name, "choice", choice=cells.get(q.name, "a1")) for q in questions[1:]
+        ]
+
+
+def test_a_line_with_an_at_sign_is_aimed_by_the_model():
+    a = play.parse_action("attack", "click @ right")
+    assert a.aimed and a.text == "click @ right"
+    (cmd,) = a.steps_at(250, 750)
+    assert cmd.verb == "click" and cmd.args == {"x": 250, "y": 750, "button": "right", "count": 1}
+    assert not play.parse_action("fire", "press space").aimed
+
+
+def test_an_aimed_point_can_be_moved_to_draw_a_box_around_it():
+    a = play.parse_action("box", "drag @-120,-120 @+120,+120")
+    (cmd,) = a.steps_at(500, 500)
+    assert cmd.verb == "drag" and [cmd.args[k] for k in ("x1", "y1", "x2", "y2")] == [380, 380, 620, 620]
+    # Near an edge the box is cut to the game area, never outside it.
+    (cmd,) = a.steps_at(30, 980)
+    assert [cmd.args[k] for k in ("x1", "y1", "x2", "y2")] == [0, 860, 150, 999]
+
+
+@pytest.mark.parametrize(
+    "lines, why",
+    [
+        ("press @", "not a command line"),
+        ("hold @", "not a command line"),
+        ("wait @", "@ is a point"),
+        ("click @,5", "with spaces around it"),
+        ("click @right", "with spaces around it"),
+        ("type @", "not allowed in a game"),
+    ],
+)
+def test_an_at_sign_is_only_a_point(lines, why):
+    with pytest.raises(play.ProfileError, match=why):
+        play.parse_action("bad", lines)
+
+
+def test_ctrl_with_one_digit_is_a_control_group_and_nothing_else_with_ctrl_is():
+    a = play.parse_action("group", "press ctrl+1")
+    assert [(c.verb, c.args.get("key"), c.args.get("modifier")) for c in a.steps] == [
+        ("hold", "control", True),
+        ("wait", None, None),
+        ("hold", "1", False),
+        ("wait", None, None),
+        ("release", "1", False),
+        ("release", "control", True),
+    ]
+    for bad in ("press ctrl+w", "press ctrl+shift+1", "press ctrl+f4", "hold control", "press alt+1", "press cmd+1"):
+        with pytest.raises(play.ProfileError, match="could leave the game"):
+            play.parse_action("bad", bad)
+
+
+def test_cells_are_named_like_a_chessboard_and_map_to_their_middle():
+    names = play.cell_names(4, 2)
+    assert names == ["a1", "b1", "c1", "d1", "a2", "b2", "c2", "d2"]
+    assert play.cell_point("a1", 4, 2) == (125, 250)
+    assert play.cell_point("D2", 4, 2) == (875, 750)
+    for bad in ("e1", "a3", "a0", "", "11", "aa1", None):
+        assert play.cell_point(bad, 4, 2) is None
+    every = [play.cell_point(n, *play.DEFAULT_GRID) for n in play.cell_names(*play.DEFAULT_GRID)]
+    assert len(set(every)) == 160 and all(0 <= x < 1000 and 0 <= y < 1000 for x, y in every)
+
+
+@pytest.mark.parametrize("grid", [[1, 5], [30, 5], [5, 40], "wide", [8], [20, 14]])
+def test_a_grid_is_a_few_columns_and_rows(grid):
+    with pytest.raises(play.ProfileError, match="grid"):
+        rts(grid=grid)
+
+
+def test_an_aim_is_only_for_an_aimed_action_and_there_are_few_of_them():
+    with pytest.raises(play.ProfileError, match="not an action with @"):
+        play.make_profile("Win.", dict(RTS), aim={"stop": "the enemy"})
+    with pytest.raises(play.ProfileError, match="not an action with @"):
+        play.make_profile("Win.", dict(RTS), aim={"missing": "the enemy"})
+    many = {f"a{i}": "click @" for i in range(4)}
+    with pytest.raises(play.ProfileError, match="different things to aim at"):
+        play.make_profile("Win.", many, aim={n: f"thing {n}" for n in many})
+    shared = play.make_profile("Win.", many, aim={n: "the enemy" for n in many})
+    assert shared.aims == ["the enemy"]
+
+
+def test_each_thing_aimed_at_is_one_question_in_the_same_call():
+    p = rts(grid=[4, 3])
+    assert p.aims == ["the nearest enemy unit", "a safe place to go", play.DEFAULT_AIM]
+    qs = play.aim_questions(p)
+    assert [q.name for q in qs] == ["aim1", "aim2", "aim3"]
+    assert qs[0].kind == "choice" and qs[0].options == play.cell_names(4, 3)
+    assert "4 columns named a to d" in qs[0].instructions and "Pick the cell that holds the nearest enemy unit." in (
+        qs[0].instructions
+    )
+    assert play.aim_question_of(p, p.actions["move"]) == "aim2"
+    assert play.aim_question_of(p, p.actions["pick"]) == "aim3"
+    assert "@ is a point on the frame" in play.question(p).instructions
+    assert play.aim_questions(profile()) == [] and "@ is a point" not in play.question(profile()).instructions
+
+
+def test_the_model_picks_where_the_action_lands():
+    p = rts(grid=[4, 2])
+    decider = AimScript(
+        [("attack", {"aim1": "d2", "aim2": "a1"}), ("move", {"aim1": "d2", "aim2": "a1"}), ("stop", {})]
+    )
+    result, backend, said, _ = run(decider, seconds=0.25, p=p)
+    downs = [(e.x, e.y, e.button) for e in backend.posted if e.kind == "mouse_down"]
+    # The game area is 800 x 600 at 320,150: d2 is its lower right cell, a1 its upper left.
+    assert downs[0][:2] == pytest.approx((320 + 800 * 0.875, 150 + 600 * 0.75), abs=1.0) and downs[0][2] == "right"
+    assert downs[1][:2] == pytest.approx((320 + 800 * 0.125, 150 + 600 * 0.25), abs=1.0)
+    assert ("key_down", "s") in keys(backend)
+    assert len(decider.calls[0][0]) == 4  # the action and the three aims, one call
+    assert decider.calls[2][1] == "Recent actions, oldest first: attack@d2, move@a1"
+    assert any("attack@d2" in line for line in said)
+    assert result.acted >= 3
+
+
+def test_an_aimed_action_with_no_cell_of_the_grid_is_a_failed_decision():
+    result, backend, said, _ = run(AimScript([("attack", {"aim1": "z9"})]), seconds=5, p=rts(grid=[4, 2]))
+    assert not [e for e in backend.posted if e.kind == "mouse_down"]
+    assert result.why == "failed" and "no cell of the grid" in result.stopped
+
+
+def test_an_action_that_is_not_aimed_needs_no_cell():
+    result, backend, _, _ = run(AimScript([("stop", {"aim1": "z9"})]), seconds=0.15, p=rts(grid=[4, 2]))
+    assert ("key_down", "s") in keys(backend) and result.failures == 0
+
+
+def test_an_aimed_profile_round_trips_with_its_grid_and_aims(tmp_path):
+    p = rts(grid=[12, 8])
+    path = tmp_path / "rts.toml"
+    path.write_text(p.to_toml(), encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    assert "grid = [12, 8]" in text and '[aim]\nattack = "the nearest enemy unit"' in text
+    again = play.load_profile(path)
+    assert again.grid == (12, 8) and again.aims == p.aims
+    assert {n: a.text for n, a in again.actions.items()} == {n: a.text for n, a in p.actions.items()}
+    assert "grid" not in profile().to_toml() and "[aim]" not in profile().to_toml()
+
+
+def test_the_cells_are_drawn_on_the_game_not_on_the_bars_around_it():
+    plain = play.fit_frame(Image.new("RGB", (1024, 200), "blue"), 512)
+    marked = play.fit_frame(Image.new("RGB", (1024, 200), "blue"), 512, lambda img: play.mark_grid(img, 16, 10))
+    assert marked.size == plain.size == (576, 288)  # a strip of a game: black bars above and below
+    assert marked.getpixel((256, 5)) == (0, 0, 0) and marked.getpixel((256, 280)) == (0, 0, 0)  # the bars stay black
+    assert marked.tobytes() != plain.tobytes()
+    game = marked.crop((0, 88, 576, 200))
+    raw = game.tobytes()
+    assert any(raw[i] > 200 and raw[i + 1] > 200 and raw[i + 2] < 80 for i in range(0, len(raw), 3))  # the yellow names
+
+
+def test_frames_of_an_aimed_profile_carry_the_cells():
+    def grab(grid):
+        g = play.Grabber(
+            FakeBackend("screencapturekit"),
+            play.Rect(320, 150, 800, 600),
+            SessionClock(),
+            displays=[DISPLAY],
+            grid=grid,
+        )
+        return g.grab().jpeg
+
+    assert grab((16, 10)) != grab(None)
+
+
+def test_the_planner_can_set_up_a_game_where_the_player_aims():
+    reply = """goal: Kill the enemy hero.
+hint: Stay near your own units.
+area: 0 0 1000 600
+interval_ms: 400
+action attack: click @ right
+action move: click @ right
+action spell: press q; click @
+action hold: press h
+aim attack: the nearest enemy
+aim move: a safe spot near your own units
+aim hold: nothing
+aim ghost: nothing"""
+    p = play.parse_auto(reply, (1000, 600))
+    assert p.actions["attack"].aimed and p.actions["spell"].aimed and not p.actions["hold"].aimed
+    assert p.aims == ["the nearest enemy", "a safe spot near your own units", play.DEFAULT_AIM]
+    assert any("16 x 10 cells" in line for line in play.describe(p))
+    assert "click @" in play.AUTO_SYSTEM and "aim <name>" in play.AUTO_SYSTEM
+
+
+def test_a_grid_may_be_written_as_columns_x_rows():
+    with pytest.raises(play.ProfileError, match="grid"):
+        play._grid("40x2")
+    assert play._grid("20x12") == (20, 12)  # the most cells a decision model takes as options
+    assert play._grid("12x8") == (12, 8) and play._grid("12 x 8") == (12, 8) and play._grid(None) == play.DEFAULT_GRID

@@ -324,11 +324,30 @@ dash = "hold right; wait 150; release right"
 
 Pointer lines (`click 500 800`) are on a 0..1000 grid over the game area, so the same profile fits any window size. An action named `wait` (do nothing) always exists.
 
-What keeps it inside the game: only the profile's actions run; a profile may hold only `press`, `hold`, `release`, `click`, `double`, `drag`, `move` and `wait`, never text and never a shortcut with Cmd, Ctrl, Alt or the Windows key; pointer lines cannot land outside the game area; input is posted only while the window that was in front at the start still is (another window in front pauses the loop and releases held keys); Esc twice stops it; so does `--seconds` (60 by default; `--seconds 0` plays until the game ends). Without `--live` nothing is pressed.
+**Aiming.** In a game where the thing to click is never in the same place (a unit on a map, an enemy), write `@` where the point goes and the decision model picks it each time:
+
+```toml
+grid = [16, 10]                  # the cells it picks from; 16 x 10 is the default
+
+[actions]
+attack = "click @ right"         # right click the cell picked
+move = "click @ right"
+spell = "press q; click @"
+select = "drag @-120,-120 @+120,+120"   # a box around the point, on the 0..1000 grid
+group = "press ctrl+1"           # Ctrl with one digit: a control group
+
+[aim]
+attack = "the nearest enemy unit"
+move = "a safe place near your own units"
+```
+
+The cells are drawn on every frame the model sees: faint lines, column letters along the top edge and row numbers down the left one. The same call that asks "which action?" also asks, for each different `[aim]` text (three at most; actions may share one), which cell holds it, and the point is the middle of that cell, so aiming costs no second round trip. The log line reads `attack@k7`. On a 1440 px wide window Jev put the point a median 30 px from a 56 px target (p90 57 px, every pick within one cell; 35 picks, one test page, January 2027), which is the size of a cell: it is good for "attack over there" and "move here", not for a small button, which keeps its fixed `click X Y`. A finer grid did not aim better (20 x 12: median 36 px), and a grid has at most 240 cells, since Jev refuses a question with 260 options. Nothing with Ctrl but Ctrl+digit is allowed, and in a browser that changes the tab, so it is for a game in a window of its own.
+
+What keeps it inside the game: only the profile's actions run; a profile may hold only `press`, `hold`, `release`, `click`, `double`, `drag`, `move` and `wait`, never text and never a shortcut with Cmd, Ctrl, Alt or the Windows key (except Ctrl with one digit); pointer lines and aimed points cannot land outside the game area; input is posted only while the window that was in front at the start still is (another window in front pauses the loop and releases held keys); Esc twice stops it; so does `--seconds` (60 by default; `--seconds 0` plays until the game ends). Without `--live` nothing is pressed.
 
 **From the app.** Say or type "play this game" (or in Uzbek, `o'yinni o'yna`) with the game in front, and the brain the app runs on this Mac starts the same loop and plays until the game ends: it captures the game window and posts the input itself, with the app's own permissions. It plays for real once you have allowed Drive (Settings > Safety > Allow Drive mode), from Drive and from Background alike: a game takes the real mouse and keyboard, and the request names the one thing input goes to. In Dry-run it only picks the actions; without the Drive consent, or in Guide, it says that Drive is needed. What it says is in Uzbek when your speech setting is Uzbek. Stop or Esc twice ends it at any moment. With no time limit it also stops by itself when the decision model says three times running that the game is over, after five minutes with nothing to do, or when another window has stayed in front for ten minutes, so a game left alone does not go on costing a decision every half second. The profile is the file in `~/.config/freefall/games/` whose `title` (or file name: `claw-master.toml`) is in the window title; a game with none is set up once by the planner from one screenshot and saved there, so you can edit it.
 
-The decision model must read images: `--decider jev:openrouter:typesafe/jev-1.14` (the same OpenRouter key as the planner), `jev`, `openai:gpt-6-luna` or `structured:<provider>`. Each decision sends one frame of the game area (512 px on its long edge by default) to that model. The run ends with the speed it reached: decisions, the median and p95 decision time, and how often each action was picked; `runs/play-*.jsonl` keeps one line per decision. On an Apple M1 a frame takes about 110 ms to grab and Jev through OpenRouter answers in about 450 ms (p95 600 ms), so a decision takes a little over half a second. A frame is never thinner than 256 px or longer than twice its short edge (Jev refuses such a strip), so a wide game area gets black bars. `--save-frames DIR` keeps every frame the decision model saw, which is how to tune a profile: look at what it saw when it picked wrong, then say it more plainly in `hint`. `--auto` writes a first profile from one screenshot; a game with several screens (a fight, a pit, a card choice) usually needs its actions and hint edited by hand after that. Code: `src/freefall/play.py`.
+The decision model must read images: `--decider jev:openrouter:typesafe/jev-1.14` (the same OpenRouter key as the planner), `jev`, `openai:gpt-6-luna` or `structured:<provider>`. Each decision sends one frame of the game area (512 px on its long edge by default) to that model. The run ends with the speed it reached: decisions, the median and p95 decision time, and how often each action was picked; `runs/play-*.jsonl` keeps one line per decision. On an Apple M1 a frame takes about 110 ms to grab and Jev through OpenRouter answers in about 450 ms (p95 600 ms), so a decision takes a little over half a second. A frame is never thinner than 288 px or longer than twice its short edge (Jev refuses a frame under 280 px on its short edge), so a wide game area gets black bars. `--save-frames DIR` keeps every frame the decision model saw, which is how to tune a profile: look at what it saw when it picked wrong, then say it more plainly in `hint`. `--auto` writes a first profile from one screenshot; a game with several screens (a fight, a pit, a card choice) usually needs its actions and hint edited by hand after that. Code: `src/freefall/play.py`.
 
 ## The macOS app
 
