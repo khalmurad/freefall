@@ -275,8 +275,11 @@ move = "a safe place near your own units"
 Qanday ishlaydi:
 
 - Model ko'radigan har bir kadr ustiga to'r chiziladi: tepada ustun harflari (a, b, c...),
-  chapda qator raqamlari (1, 2, 3...). Model katakni aytadi (masalan `k7`), nuqta shu
-  katakning o'rtasi. Chiqishda `attack@k7` ko'rinadi.
+  chapda qator raqamlari (1, 2, 3...). Model katakni aytadi (masalan `k7`). Chiqishda
+  `attack@k7` ko'rinadi.
+- Nuqta katakning aynan o'rtasi emas: Jev har bir katak uchun ehtimollik ham qaytaradi, nishon
+  ikki katak chegarasida tursa javobini ikkalasiga bo'ladi. Shuning uchun nuqta tanlangan katak
+  va uning atrofidagi 8 ta katak o'rtalarining ehtimollik bo'yicha o'rtachasi (`play.aim_point`).
 - Harakat va katak **bitta so'rovda** so'raladi, ikkinchi so'rov yo'q.
 - `[aim]` har bir harakat nimaga qaratilishini aytadi. Ko'pi bilan 3 xil nishon, bir nechta
   harakat bitta nishonni ishlatishi mumkin.
@@ -305,6 +308,13 @@ Qanday ishlaydi:
 - Qaror vaqti o'rtacha 492-564 ms (nishonsiz 451 ms edi). Bir marta birinchi qaror 13,7 soniya
   kutdi (sovuq start), keyingilari 1,5 soniyadan oshmadi.
 - 20x12 to'r aniqroq chiqmadi (o'rtacha 36 px).
+
+**Ehtimollik bo'yicha nuqta (2027-01-02, yuqoridagi jadvaldan keyin qo'shildi).** Qo'shimcha
+so'rovsiz aniqlik oshdi. 80 ta chizilgan sahnada 45 px ichiga tushgan nuqtalar 60 tadan 69 taga
+chiqdi (o'rtacha xato 33 px dan 27 px ga). Mac'da `--live`, o'ng tugma, 45 soniya: 68 bosishdan
+tegishlar 21 tadan 33 taga chiqdi (nishon joyida turgan 50 bosishdan 33 tasi, avval 51 tadan 21).
+Kadrni kattalashtirish (`--max-edge 768` yoki `1024`) aniqlikni oshirmadi, 20x12 to'r ham.
+Windows'da `git pull` dan keyin aim-test'ni qayta o'lchang.
 
 Xulosa: "o'sha tomonga hujum qil", "shu yerga yur" uchun yetarli. Bitta kichik birlikni aynan
 ustiga bosish (o'ng tugma bilan hujum, nishonli qobiliyat) taxminan ikki martadan birida tegadi.

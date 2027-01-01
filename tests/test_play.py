@@ -868,6 +868,34 @@ def test_each_thing_aimed_at_is_one_question_in_the_same_call():
     assert play.aim_questions(profile()) == [] and "@ is a point" not in play.question(profile()).instructions
 
 
+def test_the_point_leans_toward_the_cells_next_to_the_one_picked():
+    assert play.aim_point("b2", None, 4, 4) == play.cell_point("b2", 4, 4) == (375, 375)
+    # Half of the answer on b2 and half on c2: the border between them.
+    assert play.aim_point("b2", {"b2": 0.5, "c2": 0.5}, 4, 4) == (500, 375)
+    assert play.aim_point("b2", {"b2": 0.5, "b3": 0.25, "c2": 0.25}, 4, 4) == (437, 437)
+    # A cell far from the one picked, a name that is no cell and a share that is no number count for nothing.
+    assert play.aim_point("b2", {"b2": 0.6, "d4": 0.4, "zz": 1, "c2": "much"}, 4, 4) == (375, 375)
+    assert play.aim_point("b2", {"b2": 0.0, "a1": -1}, 4, 4) == (375, 375)
+    assert play.aim_point("z9", {"b2": 1.0}, 4, 4) is None
+
+
+def test_a_click_lands_between_two_cells_the_model_split_its_answer_over():
+    class Split:
+        name = "split"
+
+        async def decide(self, questions, *, text="", images=(), state=None):
+            return [Answer("action", "choice", choice="attack")] + [
+                Answer(q.name, "choice", choice="c1", probabilities={"c1": 0.5, "d1": 0.5, "a2": 0.0})
+                for q in questions[1:]
+            ]
+
+    result, backend, said, _ = run(Split(), seconds=0.1, p=rts(grid=[4, 2]))
+    downs = [(e.x, e.y) for e in backend.posted if e.kind == "mouse_down"]
+    # The game area is 800 x 600 at 320,150: the border of c1 and d1 is three quarters across.
+    assert downs[0] == pytest.approx((320 + 800 * 0.75, 150 + 600 * 0.25), abs=1.0)
+    assert any("attack@c1" in line for line in said)
+
+
 def test_the_model_picks_where_the_action_lands():
     p = rts(grid=[4, 2])
     decider = AimScript(

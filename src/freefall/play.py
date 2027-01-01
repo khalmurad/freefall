@@ -309,15 +309,48 @@ def cell_names(cols: int, rows: int) -> list[str]:
     return [f"{chr(97 + c)}{r + 1}" for r in range(rows) for c in range(cols)]
 
 
-def cell_point(name: str, cols: int, rows: int) -> tuple[int, int] | None:
-    """The middle of a cell on the 0..GRID grid, or None when there is no such cell."""
+def _cell(name: str, cols: int, rows: int) -> tuple[int, int] | None:
+    """The column and row of a cell name, counted from 0, or None when there is no such cell."""
     m = re.fullmatch(r"([a-z])(\d{1,2})", (name or "").strip().lower())
     if not m:
         return None
     c, r = ord(m.group(1)) - 97, int(m.group(2)) - 1
-    if not (0 <= c < cols and 0 <= r < rows):
+    return (c, r) if 0 <= c < cols and 0 <= r < rows else None
+
+
+def cell_point(name: str, cols: int, rows: int) -> tuple[int, int] | None:
+    """The middle of a cell on the 0..GRID grid, or None when there is no such cell."""
+    at = _cell(name, cols, rows)
+    if at is None:
         return None
-    return int((c + 0.5) * GRID / cols), int((r + 0.5) * GRID / rows)
+    return int((at[0] + 0.5) * GRID / cols), int((at[1] + 0.5) * GRID / rows)
+
+
+def aim_point(name: str, shares: dict[str, float] | None, cols: int, rows: int) -> tuple[int, int] | None:
+    """Where an aim answer points on the 0..GRID grid. With the cell alone it
+    is the cell's middle. A model that also says how likely every cell is
+    (`shares`) splits its answer between two cells when the thing sits near
+    their border, so the point is the middle of the cell picked and of the
+    eight around it, each weighed by its share. On 80 test scenes 1440 px
+    wide that put the point within 45 px of the target 69 times, the middle
+    of the picked cell 60 times (Jev, 16 x 10 cells, January 2027)."""
+    at = _cell(name, cols, rows)
+    if at is None:
+        return None
+    x = y = total = 0.0
+    for other, share in (shares or {}).items():
+        there = _cell(str(other), cols, rows)
+        if there is None or abs(there[0] - at[0]) > 1 or abs(there[1] - at[1]) > 1:
+            continue
+        try:
+            weight = float(share)
+        except (TypeError, ValueError):
+            continue
+        if weight > 0:
+            x, y, total = x + (there[0] + 0.5) * weight, y + (there[1] + 0.5) * weight, total + weight
+    if total <= 0:
+        return cell_point(name, cols, rows)
+    return int(x / total * GRID / cols), int(y / total * GRID / rows)
 
 
 def make_profile(
@@ -736,14 +769,15 @@ async def play(
                 # 13 of 14 idle picks came back idle with the list, none without).
                 answers = await decider.decide(qs, images=[frame])
                 decided = monotonic()
-                picked = {a.name: a.choice for a in answers}
-                choice = picked.get("action")
+                got = {a.name: a for a in answers}
+                choice = getattr(got.get("action"), "choice", None)
                 if choice != OVER and choice not in profile.actions:
                     raise ValueError("the decision model named no action of the profile")
                 cell, point = "", None
                 if choice != OVER and profile.actions[choice].aimed:
-                    cell = (picked.get(aim_question_of(profile, profile.actions[choice])) or "").strip().lower()
-                    point = cell_point(cell, *profile.grid)
+                    aimed = got.get(aim_question_of(profile, profile.actions[choice]))
+                    cell = (getattr(aimed, "choice", None) or "").strip().lower()
+                    point = aim_point(cell, getattr(aimed, "probabilities", None), *profile.grid)
                     if point is None:
                         raise ValueError("the decision model named no cell of the grid")
             except Exception as exc:  # a failed decision is a skipped tick, never an action
