@@ -1,3 +1,7 @@
+# A starter profile for one hero against bots. Not tried in a real game yet.
+# attack is an attack-move (A, then a left click): the model names the right
+# cell about half the time and the one beside it otherwise, so a right click
+# meant for one unit would often become a plain walk.
 title = "Dota"
 goal = "Play one hero: farm enemy creeps, stay alive, and kill the enemy hero when it is weak."
 hint = "Your hero is the unit with the health bar marked as yours. Attack enemy creeps that are low on health. Retreat toward your own tower when your health bar is under a third. Cast a spell only at an enemy hero."
@@ -6,7 +10,7 @@ grid = [16, 10]
 
 [actions]
 hero = "press f1"
-attack = "click @ right"
+attack = "press a; click @"
 move = "click @ right"
 retreat = "click @ right"
 spell_q = "press q; click @"

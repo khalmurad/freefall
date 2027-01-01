@@ -258,10 +258,32 @@ Qanday ishlaydi:
   (ramka bilan ajratish uchun). To'r ko'pi bilan 240 katak (Jev 260 variantni rad etadi).
 - Tugma yoki karta kabi joyi o'zgarmaydigan narsalar avvalgidek `click X Y` bilan yoziladi.
 
-**Mac'dagi o'lchov** (bitta sinov sahifasi, 35 ta qaror, 1440 px kenglikdagi oyna): nuqta
-nishondan o'rtacha 30 px uzoqda, 90% i 57 px ichida, hammasi bitta katak ichida. Qaror vaqti
-o'rtacha 564 ms (nishonsiz 451 ms edi). 20x12 to'r aniqroq chiqmadi (o'rtacha 36 px). Demak
-"o'sha tomonga hujum qil", "shu yerga yur" uchun yetarli, kichik tugmani bosish uchun emas.
+**Mac'dagi o'lchov** (bitta sinov sahifasi, 1440 px kenglikdagi oyna, katak 90 x 73 px, nishon
+56 px doira). Uch yurish, jami 98 ta nishonli qaror:
+
+| Yurish | Qarorlar | O'rtacha xato | Aynan o'z katagi | 45 px ichida |
+|---|---|---|---|---|
+| dry run | 35 | 30 px | 26 | 23 |
+| `--live`, chap tugma | 20 | 59 px | 9 | 8 |
+| `--live`, o'ng tugma | 43 | 49 px | 20 | 21 |
+
+- Model hech qachon bir katakdan ortiq adashmadi (eng katta xato 113 px). Adashganda qo'shni
+  katakni, ko'pincha yon ustunni aytadi. Turgan kadrda xato takrorlanadi: nishon joyidan
+  siljimaguncha o'sha katakni aytaveradi.
+- `--live` da bosish yo'li to'g'ri ishladi: har bir `attack` sahifaga bitta bosish bo'lib yetdi
+  (63 tadan 63 tasi), chap va o'ng tugma to'g'ri, nuqta aytilgan katakning o'rtasiga tushdi.
+  Nishon joyida turgan 47 ta bosishdan 22 tasi tegdi. Qolgan 16 ta bosish kechikkan: kadr bilan
+  bosish orasida (taxminan 0,6 soniya) nishon ko'chib ulgurgan.
+- Ramka (`drag @-60,-60 @+60,+60`) va `press ctrl+1` ham `--live` da sinaldi: ramka o'lchami
+  to'g'ri (172 x 88 px), sahifa Ctrl bosilgan holda "1" ni oldi.
+- Qaror vaqti o'rtacha 492-564 ms (nishonsiz 451 ms edi). Bir marta birinchi qaror 13,7 soniya
+  kutdi (sovuq start), keyingilari 1,5 soniyadan oshmadi.
+- 20x12 to'r aniqroq chiqmadi (o'rtacha 36 px).
+
+Xulosa: "o'sha tomonga hujum qil", "shu yerga yur" uchun yetarli. Bitta kichik birlikni aynan
+ustiga bosish (o'ng tugma bilan hujum, nishonli qobiliyat) taxminan ikki martadan birida tegadi.
+Shuning uchun strategiya o'yinida hujumni `press a; click @` (attack-move: o'sha joyga borib
+yo'ldagi dushmanni uradi) deb yozing, `click @ right` ni esa yurish uchun qoldiring.
 
 **Avval sinov sahifasida tekshiring.** `fork-notes\aim-test.html` ni brauzerda oching (qizil
 doira har 2,5 soniyada joyini o'zgartiradi, ustiga bosilsa "hits" oshadi) va:
@@ -274,11 +296,11 @@ freefall play --profile C:\ff\fork-notes\aim-test.toml --seconds 30 --live
 Birinchisi dry run (`attack@k7` qatorlari chiqadi, saqlangan kadrlarda to'r ko'rinishi kerak).
 Ikkinchisi rostdan bosadi: "hits" soni oshsa, Windows'da ekran olish ham, sichqoncha ham to'g'ri
 ishlayapti. `aim-test.toml` dagi `area` Mac'dagi Yandex brauzeri uchun yozilgan (tepadagi 16%
-brauzer paneli): Windows'da kadrlarga qarab to'g'rilang. `--live` rejimi nishonga olish bilan
-Mac'da ham hali sinalmagan (faqat dry run va testlar).
+brauzer paneli): Windows'da kadrlarga qarab to'g'rilang. Mac'da `--live` 35-45 soniyada
+20-43 marta bosib, 6-16 marta tegdi: Windows'da shunga yaqin son chiqsa, yo'l to'g'ri.
 
 **Dota uchun boshlang'ich profil:** `fork-notes\dota-namuna.toml`. U yuklanadi va tekshiruvdan
-o'tadi, lekin haqiqiy o'yinda sinalmagan: tugmalar (F1, Q, W, S) va maslahat matni o'yinga
+o'tadi, lekin haqiqiy o'yinda sinalmagan: tugmalar (F1, A, Q, W, S) va maslahat matni o'yinga
 qarab to'g'rilanadi. Warcraft III ichidagi DotA xaritasida qahramon qobiliyatlari boshqa
 harflarda bo'ladi.
 
