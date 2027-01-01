@@ -221,6 +221,11 @@ def fake_osascript(tmp_path):
         env = {**os.environ, "FAKE_BIN": fake_bin, "FAKE_OUT": out, "FAKE_RC": str(rc), "FAKE_ERR": err}
         if js is not None:
             env["FAKE_JS"] = js
+        if sys.platform == "win32":
+            # The guest is a Mac, where the locale is UTF-8. A Git Bash started
+            # without its profile has none, and the grep of Git for Windows 2.46
+            # (GNU grep 3.0) aborts on -iF outside a UTF-8 locale.
+            env["LC_ALL"] = "C.UTF-8"
         # The fake goes first in PATH inside bash, in the form bash reads.
         p = subprocess.run(
             [bash, "-c", 'PATH="$FAKE_BIN:$PATH"; ' + cmd],

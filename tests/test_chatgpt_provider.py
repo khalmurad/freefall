@@ -1739,7 +1739,19 @@ def test_a_real_store_alias_is_followed_to_its_program(tmp_path):
     kernel.CloseHandle(handle)
     if not made:
         pytest.skip(f"this account cannot make an execution alias (error {err})")
-    assert os.lstat(alias).st_reparse_tag == APPEXECLINK
+    try:
+        tag = os.lstat(alias).st_reparse_tag
+    except OSError as exc:
+        if exc.winerror != 1920:  # ERROR_CANT_ACCESS_FILE
+            raise
+        # Windows 11 build 26300 opens no alias made by hand, not even to delete
+        # it (the Store's own aliases open: the test below). A plain file renamed
+        # over it can be removed, so pytest can clear tmp_path.
+        plain = alias.with_name("plain")
+        plain.write_bytes(b"")
+        os.replace(plain, alias)
+        pytest.skip("this Windows build does not open an execution alias made by hand (error 1920)")
+    assert tag == APPEXECLINK
     assert appexeclink_target(winacl.reparse_data(str(alias))) == str(program)
     assert chatgpt.trusted_executable(alias) == str(alias)
     # The program it starts is checked as any program is.
@@ -1755,6 +1767,24 @@ def test_a_real_store_alias_is_followed_to_its_program(tmp_path):
     )
     assert chatgpt.trusted_executable(alias) is None
     assert f"Windows Store app alias for {program}" in chatgpt.executable_refusal(alias)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reads a Store execution alias of this computer")
+def test_a_store_alias_of_this_computer_names_its_program():
+    # The aliases Windows made itself (winget.exe, python.exe ...), read and
+    # never started: the only real ones on a build that opens none made by hand.
+    folder = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps"
+    try:
+        with os.scandir(folder) as entries:
+            aliases = [e.path for e in entries if e.stat(follow_symlinks=False).st_reparse_tag == APPEXECLINK]
+    except OSError:
+        aliases = []
+    if not aliases:
+        pytest.skip("no Store execution alias on this computer")
+    for alias in aliases:
+        assert chatgpt._reparse_tag(Path(alias)) == APPEXECLINK, alias
+        target = appexeclink_target(winacl.reparse_data(alias))
+        assert target is not None and os.path.isabs(target), alias
 
 
 def test_doctor_names_the_other_admin_account_that_may_change_an_npm_codex(windows, monkeypatch):
