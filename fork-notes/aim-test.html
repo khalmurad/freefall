@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Aim Test</title>
+<style>html,body{margin:0;height:100%;background:#1f3d24;overflow:hidden}canvas{display:block}</style></head>
+<body><canvas id="c"></canvas><script>
+const c=document.getElementById('c'),x=c.getContext('2d');let W,H,en,al=[],hits=0;
+function size(){W=c.width=innerWidth;H=c.height=innerHeight}
+function rnd(a,b){return a+Math.random()*(b-a)}
+function place(){en={x:rnd(80,W-80),y:rnd(80,H-80)};al=[];for(let i=0;i<5;i++)al.push({x:rnd(60,W-60),y:rnd(60,H-60)})}
+function draw(){x.fillStyle='#22462a';x.fillRect(0,0,W,H);
+ for(let i=0;i<70;i++){x.fillStyle=`rgb(${30+i%3*10},${70+i%5*8},${30+i%4*8})`;x.fillRect((i*137)%W,(i*89)%H,20+i%4*12,14+i%3*10)}
+ for(const a of al){x.beginPath();x.arc(a.x,a.y,26,0,7);x.fillStyle='#285ae6';x.fill();x.strokeStyle='#fff';x.lineWidth=2;x.stroke()}
+ x.beginPath();x.arc(en.x,en.y,28,0,7);x.fillStyle='#e61e1e';x.fill();x.strokeStyle='#000';x.lineWidth=3;x.stroke();
+ x.fillStyle='#fff';x.font='20px sans-serif';x.fillText('hits: '+hits,W-120,H-20)}
+onresize=()=>{size();place();draw()};
+function hit(e){if(Math.hypot(e.clientX-en.x,e.clientY-en.y)<45){hits++;place();draw()}}
+c.addEventListener('mousedown',hit);c.addEventListener('contextmenu',e=>e.preventDefault());
+size();place();draw();setInterval(()=>{place();draw()},2500);
+</script></body></html>

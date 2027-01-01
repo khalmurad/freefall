@@ -1,0 +1,12 @@
+title = "Aim Test"
+goal = "Destroy the red enemy circle by clicking on it."
+hint = "The blue circles are your own units: never click them."
+interval_ms = 400
+area = [0, 160, 1000, 1000]
+grid = [16, 10]
+
+[actions]
+attack = "click @"
+
+[aim]
+attack = "the red enemy circle"

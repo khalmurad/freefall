@@ -1,0 +1,21 @@
+title = "Dota"
+goal = "Play one hero: farm enemy creeps, stay alive, and kill the enemy hero when it is weak."
+hint = "Your hero is the unit with the health bar marked as yours. Attack enemy creeps that are low on health. Retreat toward your own tower when your health bar is under a third. Cast a spell only at an enemy hero."
+interval_ms = 500
+grid = [16, 10]
+
+[actions]
+hero = "press f1"
+attack = "click @ right"
+move = "click @ right"
+retreat = "click @ right"
+spell_q = "press q; click @"
+spell_w = "press w; click @"
+stop = "press s"
+
+[aim]
+attack = "the enemy unit your hero should attack now"
+move = "the place on the ground your hero should walk to"
+retreat = "the place on the ground your hero should walk to"
+spell_q = "the enemy unit your hero should attack now"
+spell_w = "the enemy unit your hero should attack now"

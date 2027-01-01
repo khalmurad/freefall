@@ -201,7 +201,8 @@ Qoidalar (kodda qat'iy):
 
 - Koordinatalar o'yin maydoni ustidagi 0..1000 to'rida.
 - Ruxsat etilgan so'zlar: `press`, `hold`, `release`, `click`, `double`, `drag`, `move`, `wait`.
-- Ctrl, Alt va Windows tugmasi bilan birikmalar **taqiqlangan**.
+- Ctrl, Alt va Windows tugmasi bilan birikmalar **taqiqlangan**. Yagona istisno: Ctrl+raqam
+  (`press ctrl+1`), o'yindagi qo'shin guruhlari uchun.
 - Ko'pi bilan 12 ta harakat, har birida ko'pi bilan 6 qator, bitta harakat 1,5 soniyadan oshmaydi.
 - `wait` (hech narsa qilmaslik) doim bor.
 
@@ -222,25 +223,81 @@ Bu qism taxmin, sinov bilan tasdiqlanishi kerak:
 4. **Esc.** Esc ikki marta o'yin rejimini to'xtatadi, lekin o'yinning o'zi ham Esc ni ko'radi
    (menyu ochilishi mumkin).
 5. **Kadr o'lchami.** Jev juda yupqa kadrni rad etadi. Kod kadrni o'zi moslaydi (qisqa tomoni
-   kamida 256, nisbati 2:1 dan oshmaydi). RTS uchun `--max-edge 1024` aniqroq, lekin sekinroq
+   kamida 288, nisbati 2:1 dan oshmaydi; Jev qisqa tomoni 280 dan kichik kadrni rad etadi). RTS uchun `--max-edge 1024` aniqroq, lekin sekinroq
    va qimmatroq (1024x619 kadr: 2235 token, taxminan $0.0000939 bitta qaror).
 
-**Halol kutilma.** Hozirgi o'yin rejimi oddiy, bir ekranli o'yinlar uchun qurilgan: model har
-safar oldindan yozilgan 12 tagacha harakatdan bittasini tanlaydi, bosiladigan nuqtalar profilda
-qat'iy yozilgan. RTS o'yinda esa model xaritaning ixtiyoriy joyini o'zi tanlab bosishi, ramka
-bilan qo'shin ajratishi, Ctrl+raqam guruhlarini ishlatishi kerak. Bularning hech biri hozir
-yo'q. Shuning uchun bugungi holatda botga qarshi to'liq partiya yutishini kutmang. Birinchi
-real maqsad: qat'iy nuqtalar bilan qurilish tartibi (bino tugmalari, qo'shin chiqarish, belgilangan
-nuqtaga hujum). Keyingi ish, alohida vazifa sifatida: modelga nuqtani o'zi tanlash imkonini
-berish (masalan, xaritani kataklarga bo'lib, "katak N ga bos" harakatlari) va ko'p ekranli
-o'yinlar uchun profilni almashtirish.
+## 10-qadam. Nuqtani model o'zi tanlaydi (Warcraft, Dota)
+
+2027-01-02 da qo'shildi, Mac'da sinalgan (Windows'da hali yo'q). Profilda nuqta o'rniga `@`
+yoziladi, model har qarorda uni o'zi tanlaydi:
+
+```toml
+grid = [16, 10]
+
+[actions]
+attack = "click @ right"
+move = "click @ right"
+spell = "press q; click @"
+select = "drag @-120,-120 @+120,+120"
+group = "press ctrl+1"
+
+[aim]
+attack = "the nearest enemy unit"
+move = "a safe place near your own units"
+```
+
+Qanday ishlaydi:
+
+- Model ko'radigan har bir kadr ustiga to'r chiziladi: tepada ustun harflari (a, b, c...),
+  chapda qator raqamlari (1, 2, 3...). Model katakni aytadi (masalan `k7`), nuqta shu
+  katakning o'rtasi. Chiqishda `attack@k7` ko'rinadi.
+- Harakat va katak **bitta so'rovda** so'raladi, ikkinchi so'rov yo'q.
+- `[aim]` har bir harakat nimaga qaratilishini aytadi. Ko'pi bilan 3 xil nishon, bir nechta
+  harakat bitta nishonni ishlatishi mumkin.
+- `click @ right`: o'ng tugma. `@-120,-120`: nuqtadan 0..1000 to'rida shuncha surilgan joy
+  (ramka bilan ajratish uchun). To'r ko'pi bilan 240 katak (Jev 260 variantni rad etadi).
+- Tugma yoki karta kabi joyi o'zgarmaydigan narsalar avvalgidek `click X Y` bilan yoziladi.
+
+**Mac'dagi o'lchov** (bitta sinov sahifasi, 35 ta qaror, 1440 px kenglikdagi oyna): nuqta
+nishondan o'rtacha 30 px uzoqda, 90% i 57 px ichida, hammasi bitta katak ichida. Qaror vaqti
+o'rtacha 564 ms (nishonsiz 451 ms edi). 20x12 to'r aniqroq chiqmadi (o'rtacha 36 px). Demak
+"o'sha tomonga hujum qil", "shu yerga yur" uchun yetarli, kichik tugmani bosish uchun emas.
+
+**Avval sinov sahifasida tekshiring.** `fork-notes\aim-test.html` ni brauzerda oching (qizil
+doira har 2,5 soniyada joyini o'zgartiradi, ustiga bosilsa "hits" oshadi) va:
+
+```powershell
+freefall play --profile C:\ff\fork-notes\aim-test.toml --seconds 30 --save-frames C:\ff\kadrlar
+freefall play --profile C:\ff\fork-notes\aim-test.toml --seconds 30 --live
+```
+
+Birinchisi dry run (`attack@k7` qatorlari chiqadi, saqlangan kadrlarda to'r ko'rinishi kerak).
+Ikkinchisi rostdan bosadi: "hits" soni oshsa, Windows'da ekran olish ham, sichqoncha ham to'g'ri
+ishlayapti. `aim-test.toml` dagi `area` Mac'dagi Yandex brauzeri uchun yozilgan (tepadagi 16%
+brauzer paneli): Windows'da kadrlarga qarab to'g'rilang. `--live` rejimi nishonga olish bilan
+Mac'da ham hali sinalmagan (faqat dry run va testlar).
+
+**Dota uchun boshlang'ich profil:** `fork-notes\dota-namuna.toml`. U yuklanadi va tekshiruvdan
+o'tadi, lekin haqiqiy o'yinda sinalmagan: tugmalar (F1, Q, W, S) va maslahat matni o'yinga
+qarab to'g'rilanadi. Warcraft III ichidagi DotA xaritasida qahramon qobiliyatlari boshqa
+harflarda bo'ladi.
+
+**Halol kutilma.** Bitta qahramonni boshqarish (yurish, urish, qobiliyat) endi mexanik jihatdan
+mumkin. Lekin yarim soniyada bitta qaror va bir katak aniqlik bilan yaxshi o'ynashi kafolatlanmagan,
+buni faqat haqiqiy o'yin ko'rsatadi. Warcraft'ning to'liq partiyasi (baza qurish va qo'shin
+boshqarish birga) hali ham ancha qiyin: model faqat hozirgi kadrni ko'radi, xotirasi oxirgi 6 ta
+harakat, xaritaning ekranda ko'rinmagan qismini bilmaydi. Hali yo'q narsalar: mini-xaritadan
+foydalanish, kamerani surish strategiyasi, bir necha ekranli o'yin uchun profil almashtirish.
+Dota 2 bo'lsa: faqat botlarga qarshi lokal o'yinda. Odamlarga qarshi onlayn o'yinda avtomatik
+boshqaruv qoidabuzarlik, hisob bloklanishi mumkin.
 
 ## Ma'lum cheklovlar
 
 - `game_over` ni aniqlash haqiqiy o'yinda hali sinalmagan (3 marta ketma-ket ko'rsa to'xtaydi).
 - 5 daqiqa harakatsizlik, 10 daqiqa pauza yoki 5 ta muvaffaqiyatsiz qaror ham to'xtatadi.
 - Xarajat taxmini (o'lchanmagan): o'yin rejimi soatiga taxminan $0.2-0.5.
-- Mac'dagi o'lchov: bitta qaror o'rtacha 451 ms, 95% i 610 ms gacha, kadr olish taxminan 116 ms.
+- Mac'dagi o'lchov: bitta qaror o'rtacha 451 ms (nishon bilan 564 ms), 95% i 610 ms gacha, kadr olish
+  taxminan 100-116 ms.
   Windows'da o'lchang va jadvalga yozing.
 
 ## Sinov natijalari
@@ -256,3 +313,6 @@ Windows'dagi Claude har bir sinovdan keyin to'ldiradi.
 | | 8-qadam: oddiy o'yinda dry run | | |
 | | 8-qadam: oddiy o'yinda --live | | |
 | | 9-qadam: Red Alert / Generals / Warcraft | | |
+| | 10-qadam: aim-test sahifasida dry run | | |
+| | 10-qadam: aim-test sahifasida --live (hits soni) | | |
+| | 10-qadam: Dota yoki Warcraft'da nishonli profil | | |
