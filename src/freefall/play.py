@@ -41,7 +41,7 @@ import statistics
 import sys
 import time
 import tomllib
-from collections import Counter, deque
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -691,7 +691,6 @@ async def play(
     released on every way out."""
     qs = [question(profile), *aim_questions(profile)]
     res = PlayResult()
-    recent: deque[str] = deque(maxlen=6)
     start = monotonic()
     deadline = start + seconds if seconds else None
     useful = start  # when an action other than doing nothing was last picked
@@ -731,9 +730,11 @@ async def play(
                 grabbed = monotonic()
                 if not in_front():
                     continue  # another window came in front while grabbing: its picture is not sent
-                answers = await decider.decide(
-                    qs, text="Recent actions, oldest first: " + (", ".join(recent) or "none"), images=[frame]
-                )
+                # The frame and nothing else. A list of the last actions was sent
+                # here once, and Jev then picked "nothing" on frames it acted on
+                # without the list (24 saved frames asked again, January 2027:
+                # 13 of 14 idle picks came back idle with the list, none without).
+                answers = await decider.decide(qs, images=[frame])
                 decided = monotonic()
                 picked = {a.name: a.choice for a in answers}
                 choice = picked.get("action")
@@ -763,7 +764,6 @@ async def play(
             res.decide_ms.append((decided - grabbed) * 1000)
             res.chosen[choice] += 1
             shown = f"{choice}{AIM}{cell}" if cell else choice
-            recent.append(shown)
             if choice == OVER:
                 over += 1
                 out(f"{decided - start:6.1f}s  {choice:<10} {(decided - grabbed) * 1000:5.0f} ms")

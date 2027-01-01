@@ -323,7 +323,7 @@ def test_each_decision_runs_its_action_and_sees_one_frame():
     q, text, images = decider.calls[3]
     assert images == 1 and q.kind == "choice" and q.options == ["left", "right", "drop", "wait", "game_over"]
     assert "Grab a prize" in q.instructions and "left = press left" in q.instructions
-    assert text == "Recent actions, oldest first: left, left, drop"
+    assert text == ""  # the frame alone: a list of the last actions made the model idle
     assert any("left" in line and "ms" in line for line in said)
 
 
@@ -880,7 +880,7 @@ def test_the_model_picks_where_the_action_lands():
     assert downs[1][:2] == pytest.approx((320 + 800 * 0.125, 150 + 600 * 0.25), abs=1.0)
     assert ("key_down", "s") in keys(backend)
     assert len(decider.calls[0][0]) == 4  # the action and the three aims, one call
-    assert decider.calls[2][1] == "Recent actions, oldest first: attack@d2, move@a1"
+    assert decider.calls[2][1] == ""
     assert any("attack@d2" in line for line in said)
     assert result.acted >= 3
 

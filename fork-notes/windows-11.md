@@ -360,7 +360,13 @@ doira, sahifa 45 px ichidagi bosishni "hit" deb sanaydi):
 - Qaror Mac'dagidan tezroq chiqdi (mediana 266-281 ms, Mac'da 492-564 ms). Birinchi qaror
   1047 ms. Kadr olish medianasi 31 ms. O'lchov paytida fonda test suite ishlab turgan edi.
 - `--live` da model 69 qarordan 29 tasida `wait` ni tanladi (dry run'da 63 tadan 6 ta), garchi
-  qizil doira har safar kadrda ko'rinib turgan bo'lsa ham. Sababi aniqlanmagan.
+  qizil doira har safar kadrda ko'rinib turgan bo'lsa ham. **Sababi topildi va tuzatildi**
+  (Mac'da, 2027-01-02): har qarorda modelga "oxirgi 6 ta harakat" ro'yxati ham yuborilardi va
+  ro'yxatda hujumlar ko'rinsa, model "bu allaqachon qilingan" deb kutardi. Saqlangan 24 ta kadr
+  Jev'ga qayta so'raldi: kutilgan 14 tasidan ro'yxat bilan 13 tasida yana kutdi, ro'yxatsiz
+  14 tasida ham hujum qildi. Endi faqat kadr yuboriladi. Mac'da tuzatishdan keyin `--live`:
+  68 qarorning 68 tasi hujum (avval 69 tadan 43 ta), 21 ta tegish (avval 16). Windows'da
+  `git pull` dan keyin qayta o'lchang.
 - **Windows'da sinalmagan:** o'ng tugma (`click @ right`), ramka (`drag @...`), `press ctrl+1`,
   100% dan boshqa masshtab, Chrome'dan boshqa brauzer.
 
@@ -372,8 +378,8 @@ harflarda bo'ladi.
 **Halol kutilma.** Bitta qahramonni boshqarish (yurish, urish, qobiliyat) endi mexanik jihatdan
 mumkin. Lekin yarim soniyada bitta qaror va bir katak aniqlik bilan yaxshi o'ynashi kafolatlanmagan,
 buni faqat haqiqiy o'yin ko'rsatadi. Warcraft'ning to'liq partiyasi (baza qurish va qo'shin
-boshqarish birga) hali ham ancha qiyin: model faqat hozirgi kadrni ko'radi, xotirasi oxirgi 6 ta
-harakat, xaritaning ekranda ko'rinmagan qismini bilmaydi. Hali yo'q narsalar: mini-xaritadan
+boshqarish birga) hali ham ancha qiyin: model faqat hozirgi kadrni ko'radi, oldingi
+harakatlarini eslamaydi, xaritaning ekranda ko'rinmagan qismini bilmaydi. Hali yo'q narsalar: mini-xaritadan
 foydalanish, kamerani surish strategiyasi, bir necha ekranli o'yin uchun profil almashtirish.
 Dota 2 bo'lsa: faqat botlarga qarshi lokal o'yinda. Odamlarga qarshi onlayn o'yinda avtomatik
 boshqaruv qoidabuzarlik, hisob bloklanishi mumkin.
