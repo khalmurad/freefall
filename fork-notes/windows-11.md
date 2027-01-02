@@ -392,6 +392,23 @@ chap tugma, ikki marta 30 soniyadan:
   bo'lsa, model doira ko'chmaguncha o'sha nuqtani qayta-qayta bosaveradi. 1-yurishda doira 17 marta
   joy almashtirdi, shundan 4 tasida tegdi; hisob bo'yicha 45 px ichidagi bosishlar 68 tadan 12 ta edi.
 
+**Windows'da ehtimollik bo'yicha nuqtadan keyin (`61e712b`, 2027-01-02).** O'sha profil, o'sha
+sahifa, `--live`, chap tugma, yana ikki marta 30 soniyadan:
+
+| Yurish | Qarorlar | Hujum | Aynan o'z katagi | Hits | Qaror vaqti (mediana / 95%) |
+|---|---|---|---|---|---|
+| avval (`c41f38a`), 1-yurish | 68 | 68 | 31 | 4 | 297 / 562 ms |
+| avval (`c41f38a`), 2-yurish | 70 | 70 | 37 | 11 | 281 / 422 ms |
+| keyin (`61e712b`), 1-yurish | 67 | 67 | 43 | **24** | 375 / 438 ms |
+| keyin (`61e712b`), 2-yurish | 67 | 67 | 46 | **18** | 312 / 500 ms |
+
+- Tegishlar 4 va 11 dan 24 va 18 ga chiqdi: 67 bosishdan 24 va 18 tasi (avval 68 dan 4, 70 dan 11).
+  Mac'dagi natijaga mos (68 bosishdan 33, u yerda 45 soniya va o'ng tugma).
+- `wait` yana 0. Qaror vaqti biroz oshdi (mediana 312-375 ms, avval 281-297 ms): sababi
+  tekshirilmagan, yurishlar orasidagi tarmoq farqi ham bo'lishi mumkin.
+- Bosilgan nuqtaning o'zi o'lchanmadi: o'yin jurnali (`runs\play-*.jsonl`) faqat katakni yozadi,
+  nuqtani emas. Shuning uchun bu yerda "o'rtacha xato" ustuni yo'q, faqat sahifa sanagan hits bor.
+
 **O'ng tugma va ramka Windows'da (2027-01-02).** Buning uchun `fork-notes\input-test.html`
 qo'shildi: `aim-test.html` ning o'zi, lekin qaysi tugma bosilganini va ramka o'lchamini sanaydi
 va sonlarni oyna sarlavhasiga ham yozadi (`L` chap, `R` o'ng, `H` doiraga tegish, `D` ramkalar,
@@ -404,9 +421,28 @@ va sonlarni oyna sarlavhasiga ham yozadi (`L` chap, `R` o'ng, `H` doiraga tegish
   230 x 113), 30 tadan 15 tasi doirani ichiga oldi.
 - Bu ikki yurishda qaror medianasi 406 ms chiqdi (chap tugmadagi 281-297 ms dan sekinroq);
   sababi tekshirilmagan.
-- **`press ctrl+1` Windows'da sinalmagan.** Chrome'da sinab bo'lmaydi: u birinchi tabga
-  o'tkazadi. Brauzer bo'lmagan sinov oynasi kerak.
 - **Yana sinalmagan:** 100% dan boshqa masshtab, Chrome'dan boshqa brauzer.
+
+**`press ctrl+1` Windows'da (2027-01-02).** Chrome'da sinab bo'lmaydi (birinchi tabga o'tkazadi),
+shuning uchun brauzer bo'lmagan kichik oyna qo'shildi: `fork-notes\key-test.py` (faqat Python va
+tkinter kerak) va profili `fork-notes\key-test.toml`. Oyna kelgan tugmalarni sanaydi va sonlarni
+sarlavhasiga yozadi: `C` Ctrl bosilgan holda kelgan "1", `P` Ctrl'siz "1", `O` boshqa tugmalar.
+
+```powershell
+Start-Process C:\ff\.venv\Scripts\pythonw.exe C:\ff\fork-notes\key-test.py
+freefall play --profile C:\ff\fork-notes\key-test.toml --seconds 15 --live
+```
+
+(Ikkinchi buyruq boshlanganda sinov oynasi oldinda turishi kerak: oyna o'zi oldinga chiqadi,
+buyruqni esa oldindan yozib, oyna ochilgach Enter bosing yoki ikkalasini bitta skriptdan yuriting.)
+
+- `--live`, 15 soniya: 27 qaror, 27 tasi `group`, oyna sarlavhasi `Key Test C27 P0 O0`. Har bir
+  harakat Ctrl bosilgan holda bitta "1" bo'lib yetdi, ortiqcha tugma kelmadi.
+- Nazorat: o'sha profil `press 1` bilan (Ctrl'siz), 6 soniya: 12 harakat, `C0 P12 O0`. Demak
+  oyna ikkalasini ajratadi va Ctrl oldingi yurishdan keyin bosilib qolmagan.
+- Dry run (8 soniya, `--live` siz): 15 qaror, sarlavha `C0 P0 O0` bo'lib qoldi, hech narsa bosilmadi.
+- Haqiqiy o'yinda (qo'shin guruhi rostdan tanlanishi) sinalmagan: bu yerda faqat tugma yetib
+  borishi tekshirildi.
 
 **Dota uchun boshlang'ich profil:** `fork-notes\dota-namuna.toml`. U yuklanadi va tekshiruvdan
 o'tadi, lekin haqiqiy o'yinda sinalmagan: tugmalar (F1, A, Q, W, S) va maslahat matni o'yinga
@@ -457,5 +493,6 @@ Windows'dagi Claude har bir sinovdan keyin to'ldiradi.
 | 2027-01-02 | 10-qadam: `wait` tuzatishidan keyin --live (`c41f38a`) | Ikki yurish, 30 soniyadan: 68 tadan 68 va 70 tadan 70 qaror hujum, `wait` 0 (avval 69 tadan 29). Hits: 4 va 11 (avval 10) | - |
 | 2027-01-02 | 10-qadam: o'ng tugma (`input-test-right.toml`) | O'tdi: 41 hujum = sahifada 41 o'ng bosish, chap 0, 7 tegish | - |
 | 2027-01-02 | 10-qadam: ramka (`input-test-drag.toml`) | O'tdi: 30 harakat = 30 ramka, 231 x 113 px (kutilgan 230 x 113), 15 tasi doirani oldi | - |
-| | 10-qadam: `press ctrl+1` | Sinalmagan: Chrome'da birinchi tabga o'tkazadi, boshqa sinov oynasi kerak | |
+| 2027-01-02 | 10-qadam: ehtimollik bo'yicha nuqtadan keyin --live (`61e712b`) | Ikki yurish, 30 soniyadan, chap tugma: 67 bosishdan **24** va **18** hits (avval 4 va 11). `wait` 0 | - |
+| 2027-01-02 | 10-qadam: `press ctrl+1` (`key-test.py`, brauzer bo'lmagan oyna) | O'tdi: 27 harakat = 27 ta Ctrl+"1" (`C27 P0 O0`). Nazorat `press 1`: `C0 P12 O0`. Haqiqiy o'yinda sinalmagan | - |
 | | 10-qadam: Dota yoki Warcraft'da nishonli profil | Sinalmagan: o'yin kerak | |

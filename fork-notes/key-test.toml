@@ -1,0 +1,9 @@
+# A control group key, on the window of key-test.py (a window of its own: in a browser
+# Ctrl+digit changes the tab). Every "group" should reach the window as one "1" with Ctrl held.
+title = "Key Test"
+goal = "Do what the window says in large letters."
+hint = "The window says PRESS GROUP: choose group on every turn, never wait."
+interval_ms = 500
+
+[actions]
+group = "press ctrl+1"
